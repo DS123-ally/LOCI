@@ -11,6 +11,7 @@ from ..ollama_client import (
     OllamaUnavailable,
 )
 from ..sessions import SessionManager
+from .command_runner import CommandRunner
 from .prompts import build_planner_messages
 
 
@@ -18,6 +19,11 @@ class AgentState(TypedDict):
     session_id: str
     user_message: str
     plan: NotRequired[str]
+    generated_output: NotRequired[str]
+    generated_files: NotRequired[list[str]]
+    repair_attempts: NotRequired[int]
+    test_passed: NotRequired[bool]
+    test_output: NotRequired[str]
     error: NotRequired[str]
 
 
@@ -32,6 +38,7 @@ class LociAgentGraph:
         self.session_manager = session_manager
         self.event_store = event_store
         self.ollama_client = ollama_client
+        self.command_runner = CommandRunner(ollama_client.settings)
         self.graph = self._build_graph()
 
     async def run(self, state: AgentState) -> AgentState:
@@ -40,14 +47,34 @@ class LociAgentGraph:
     def _build_graph(self):
         graph = StateGraph(AgentState)
         graph.add_node("planning", self._planning_node)
+        graph.add_node("generating", self._generating_node)
+        graph.add_node("testing", self._testing_node)
+        graph.add_node("fixing", self._fixing_node)
         graph.add_node("done", self._done_node)
+        graph.add_node("blocked", self._blocked_node)
         graph.add_node("error", self._error_node)
         graph.set_entry_point("planning")
         graph.add_conditional_edges(
             "planning",
             self._route_after_planning,
-            {"done": "done", "error": "error"},
+            {"generating": "generating", "error": "error"},
         )
+        graph.add_conditional_edges(
+            "generating",
+            self._route_after_generating,
+            {"testing": "testing", "error": "error"},
+        )
+        graph.add_conditional_edges(
+            "testing",
+            self._route_after_testing,
+            {"done": "done", "fixing": "fixing", "blocked": "blocked", "error": "error"},
+        )
+        graph.add_conditional_edges(
+            "fixing",
+            self._route_after_fixing,
+            {"testing": "testing", "blocked": "blocked", "error": "error"},
+        )
+        graph.add_edge("blocked", END)
         graph.add_edge("done", END)
         graph.add_edge("error", END)
         return graph.compile()
@@ -74,14 +101,166 @@ class LociAgentGraph:
 
         self.session_manager.add_message(state["session_id"], "agent", result.content)
         self._emit_log(f"model: {result.model}")
-        return {**state, "plan": result.content}
+        return {**state, "plan": result.content, "repair_attempts": 0}
+
+    async def _generating_node(self, state: AgentState) -> AgentState:
+        from .file_writer import (
+            FileExtractionError,
+            extract_file_blocks,
+            write_generated_files,
+        )
+        from .prompts import build_generator_messages
+
+        self._emit_status("generating")
+        self._emit_log("requesting complete file output from Ollama")
+
+        try:
+            result = await self.ollama_client.chat(
+                build_generator_messages(state["user_message"], state["plan"]),
+                temperature=0.3,
+                top_p=0.9,
+            )
+            generated_files = extract_file_blocks(result.content)
+            summaries = write_generated_files(
+                session_manager=self.session_manager,
+                session_id=state["session_id"],
+                generated_files=generated_files,
+            )
+        except OllamaModelMissing as exc:
+            return {
+                **state,
+                "error": f"{exc}. Run: ollama pull {self.ollama_client.settings.model}",
+            }
+        except (OllamaUnavailable, OllamaError) as exc:
+            return {**state, "error": str(exc)}
+        except FileExtractionError as exc:
+            return {**state, "error": str(exc)}
+
+        self.session_manager.add_message(state["session_id"], "agent", result.content)
+        self._emit_log(f"wrote {len(summaries)} file(s)")
+        for generated_file, summary in zip(generated_files, summaries, strict=True):
+            self._emit_log(f"wrote {summary.path} ({summary.size} bytes)")
+            self.event_store.append(
+                AgentEvent(
+                    type="code_output",
+                    path=summary.path,
+                    content=generated_file.content,
+                ),
+            )
+
+        return {
+            **state,
+            "generated_output": result.content,
+            "generated_files": [summary.path for summary in summaries],
+        }
+
+    async def _testing_node(self, state: AgentState) -> AgentState:
+        from .tester import run_tests
+
+        self._emit_status("testing")
+        self._emit_log("running generated file checks")
+        workspace = self.session_manager.workspace_dir(state["session_id"])
+        try:
+            result = await run_tests(
+                workspace=workspace,
+                generated_files=state.get("generated_files", []),
+                command_runner=self.command_runner,
+            )
+        except Exception as exc:
+            return {**state, "error": f"Test phase failed: {exc}"}
+
+        self._emit_log(result.summary)
+        return {**state, "test_passed": result.passed, "test_output": result.summary}
+
+    async def _fixing_node(self, state: AgentState) -> AgentState:
+        from .file_writer import (
+            FileExtractionError,
+            extract_file_blocks,
+            write_generated_files,
+        )
+        from .prompts import build_repair_messages
+
+        attempts = state.get("repair_attempts", 0) + 1
+        self._emit_status("fixing")
+        self._emit_log(f"repair attempt {attempts} of 3")
+
+        try:
+            result = await self.ollama_client.chat(
+                build_repair_messages(
+                    state["user_message"],
+                    state.get("plan", ""),
+                    state.get("generated_output", ""),
+                    state.get("test_output", ""),
+                ),
+                temperature=0.1,
+                top_p=0.9,
+            )
+            repaired_files = extract_file_blocks(result.content)
+            summaries = write_generated_files(
+                session_manager=self.session_manager,
+                session_id=state["session_id"],
+                generated_files=repaired_files,
+            )
+        except OllamaModelMissing as exc:
+            return {
+                **state,
+                "repair_attempts": attempts,
+                "error": f"{exc}. Run: ollama pull {self.ollama_client.settings.model}",
+            }
+        except (OllamaUnavailable, OllamaError) as exc:
+            return {**state, "repair_attempts": attempts, "error": str(exc)}
+        except FileExtractionError as exc:
+            return {
+                **state,
+                "repair_attempts": attempts,
+                "test_output": f"{state.get('test_output', '')}\n\nRepair failed: {exc}",
+            }
+
+        self.session_manager.add_message(state["session_id"], "agent", result.content)
+        self._emit_log(f"repaired {len(summaries)} file(s)")
+        for repaired_file, summary in zip(repaired_files, summaries, strict=True):
+            self._emit_log(f"updated {summary.path} ({summary.size} bytes)")
+            self.event_store.append(
+                AgentEvent(
+                    type="code_output",
+                    path=summary.path,
+                    content=repaired_file.content,
+                ),
+            )
+
+        generated_files = sorted(
+            set(state.get("generated_files", [])) | {summary.path for summary in summaries},
+        )
+        generated_output = "\n\n".join(
+            part for part in (state.get("generated_output", ""), result.content) if part
+        )
+        return {
+            **state,
+            "repair_attempts": attempts,
+            "generated_output": generated_output,
+            "generated_files": generated_files,
+        }
 
     async def _done_node(self, state: AgentState) -> AgentState:
-        self._emit_agent_message("Generated initial execution plan.")
-        self.event_store.append(
-            AgentEvent(type="code_output", path="plan.json", content=state["plan"]),
-        )
+        generated_files = ", ".join(state.get("generated_files", []))
+        message = "Generated files, wrote them to the session workspace, and checks passed."
+        if generated_files:
+            message = f"{message} Files: {generated_files}."
+        self._emit_agent_message(message)
         self._emit_status("done")
+        return state
+
+    async def _blocked_node(self, state: AgentState) -> AgentState:
+        self._emit_status("blocked")
+        self.event_store.append(
+            AgentEvent(
+                type="error",
+                message=(
+                    "Loci could not repair the generated output after 3 attempts.\n"
+                    f"{state.get('test_output', '')}"
+                ),
+            ),
+        )
         return state
 
     async def _error_node(self, state: AgentState) -> AgentState:
@@ -94,7 +273,31 @@ class LociAgentGraph:
     def _route_after_planning(self, state: AgentState) -> str:
         if state.get("error"):
             return "error"
-        return "done"
+        return "generating"
+
+    def _route_after_generating(self, state: AgentState) -> str:
+        if state.get("error"):
+            return "error"
+        return "testing"
+
+    def _route_after_testing(self, state: AgentState) -> str:
+        if state.get("error"):
+            return "error"
+        if state.get("test_passed"):
+            return "done"
+        if state.get("repair_attempts", 0) >= 3:
+            return "blocked"
+        return "fixing"
+
+    def _route_after_fixing(self, state: AgentState) -> str:
+        if state.get("error"):
+            return "error"
+        if state.get("repair_attempts", 0) >= 3 and "Repair failed:" in state.get(
+            "test_output",
+            "",
+        ):
+            return "blocked"
+        return "testing"
 
     def _emit_status(self, value: str) -> None:
         self.event_store.append(AgentEvent(type="status", value=value))

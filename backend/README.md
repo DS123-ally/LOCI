@@ -28,6 +28,17 @@ The first agent phase uses:
 - `langgraph` for the agent state graph
 - direct local HTTP calls to Ollama at `http://localhost:11434`
 
+The graph now runs:
+
+```text
+planning -> generating -> testing -> fixing -> testing -> done
+                                      \-> blocked after 3 failed repairs
+```
+
+Generated files are written inside the session workspace, checked with lightweight
+static checks and safe allowlisted commands, then repaired through Ollama when a
+check fails.
+
 Install/pull the local model before running real tasks:
 
 ```bash

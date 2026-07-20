@@ -45,5 +45,10 @@ class FileSummary(BaseModel):
     size: int
 
 
+class ArtifactSummary(BaseModel):
+    path: str
+    size: int
+
+
 class FilesResponse(BaseModel):
     files: list[FileSummary]

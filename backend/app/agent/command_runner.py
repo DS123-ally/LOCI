@@ -81,7 +81,7 @@ class CommandRunner:
             raise CommandBlocked("Command is blocked by safety policy.")
 
         try:
-            args = shlex.split(clean_command, posix=False)
+            args = shlex.split(clean_command)
         except ValueError as exc:
             raise CommandBlocked(f"Could not parse command: {exc}") from exc
 
