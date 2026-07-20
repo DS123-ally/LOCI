@@ -2,9 +2,9 @@ import Link from "next/link";
 
 const navItems = [
   { label: "Dashboard", href: "/dashboard" },
-  { label: "Modules", href: "/dashboard" },
-  { label: "Prompt Core", href: "/dashboard" },
-  { label: "System Logs", href: "/dashboard" },
+  { label: "Modules", href: "/modules" },
+  { label: "Prompt Core", href: "/prompt-core" },
+  { label: "System Logs", href: "/system-logs" },
 ];
 
 const bootSteps = [

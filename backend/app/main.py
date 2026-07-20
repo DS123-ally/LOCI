@@ -1,6 +1,6 @@
 from fastapi import BackgroundTasks, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 
 from .agent.loop import AgentLoop
 from .config import get_settings
@@ -66,6 +66,14 @@ def list_files(session_id: str) -> FilesResponse:
 @app.get("/api/sessions/{session_id}/files/{file_path:path}")
 def read_file(session_id: str, file_path: str) -> PlainTextResponse:
     return PlainTextResponse(session_manager.read_file(session_id, file_path))
+
+
+@app.get("/api/sessions/{session_id}/preview/{file_path:path}")
+def preview_file(session_id: str, file_path: str) -> HTMLResponse | PlainTextResponse:
+    content = session_manager.read_file(session_id, file_path)
+    if file_path.lower().endswith((".html", ".htm")):
+        return HTMLResponse(content)
+    return PlainTextResponse(content)
 
 
 async def run_agent(session_id: str, message: str) -> None:
