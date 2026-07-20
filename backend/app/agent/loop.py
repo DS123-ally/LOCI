@@ -3,6 +3,7 @@ from ..models import AgentEvent
 from ..ollama_client import OllamaClient
 from ..sessions import SessionManager
 from .graph import LociAgentGraph
+from .intent import get_direct_response
 
 
 class AgentLoop:
@@ -18,6 +19,15 @@ class AgentLoop:
         self.ollama_client = ollama_client
 
     async def run(self, session_id: str, user_message: str) -> None:
+        direct_response = get_direct_response(user_message)
+        if direct_response:
+            self.session_manager.add_message(session_id, "agent", direct_response)
+            self.event_store.append(AgentEvent(type="status", value="done"))
+            self.event_store.append(
+                AgentEvent(type="agent_message", message=direct_response),
+            )
+            return
+
         graph = LociAgentGraph(
             session_manager=self.session_manager,
             event_store=self.event_store,
