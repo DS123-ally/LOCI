@@ -33,6 +33,8 @@ type Artifact = {
   content: string;
 };
 
+type ArtifactMode = "preview" | "code";
+
 const backendUrl =
   process.env.NEXT_PUBLIC_LOCI_BACKEND_URL ?? "http://localhost:8000";
 
@@ -72,6 +74,63 @@ function encodeFilePath(path: string) {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
+function extensionToLanguage(path: string) {
+  const extension = path.split(".").pop()?.toLowerCase();
+  if (extension === "html") {
+    return "html";
+  }
+  if (extension === "css") {
+    return "css";
+  }
+  if (extension === "js" || extension === "mjs" || extension === "cjs") {
+    return "javascript";
+  }
+  if (extension === "ts" || extension === "tsx") {
+    return "typescript";
+  }
+  if (extension === "py") {
+    return "python";
+  }
+  if (extension === "json") {
+    return "json";
+  }
+  return "text";
+}
+
+function buildCodeMessage(path: string, content: string) {
+  return `Generated \`${path}\`\n\n\`\`\`${extensionToLanguage(path)}\n${content}\n\`\`\``;
+}
+
+function renderMarkdown(content: string) {
+  const parts = content.split(/```([\w-]*)\n([\s\S]*?)```/g);
+
+  return parts.map((part, index) => {
+    if (index % 3 === 1) {
+      return null;
+    }
+
+    if (index % 3 === 2) {
+      const language = parts[index - 1] || "text";
+      return (
+        <div className="my-3 border-2 border-black bg-black text-yellow-300" key={index}>
+          <div className="border-b-2 border-black bg-yellow-300 px-2 py-1 text-[10px] font-black uppercase text-black">
+            {language}
+          </div>
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap p-3 text-xs leading-5">
+            {part}
+          </pre>
+        </div>
+      );
+    }
+
+    return (
+      <span className="whitespace-pre-wrap" key={index}>
+        {part}
+      </span>
+    );
+  });
+}
+
 export default function DashboardPage() {
   const messageId = useRef(1);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -82,6 +141,7 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<string[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [selectedPath, setSelectedPath] = useState("");
+  const [artifactMode, setArtifactMode] = useState<ArtifactMode>("preview");
   const [status, setStatus] = useState<AgentStatus>("idle");
   const [model] = useState("gemma4:e4b");
 
@@ -92,6 +152,12 @@ export default function DashboardPage() {
   const isRunning = ["planning", "generating", "testing", "fixing"].includes(status);
   const previewUrl =
     sessionId && activeArtifact?.path.toLowerCase().endsWith(".html")
+      ? `${backendUrl}/api/sessions/${sessionId}/preview/${encodeFilePath(
+          activeArtifact.path,
+        )}`
+      : "";
+  const openArtifactUrl =
+    sessionId && activeArtifact
       ? `${backendUrl}/api/sessions/${sessionId}/preview/${encodeFilePath(
           activeArtifact.path,
         )}`
@@ -151,6 +217,18 @@ export default function DashboardPage() {
         path: event.path,
         content: event.content ?? "",
       };
+      const eventKey = `${event.type}:${artifact.path}:${artifact.content}`;
+      if (!seenAgentEventsRef.current.has(eventKey)) {
+        seenAgentEventsRef.current.add(eventKey);
+        setMessages((current) => [
+          ...current,
+          {
+            id: messageId.current++,
+            role: "agent",
+            content: buildCodeMessage(artifact.path, artifact.content),
+          },
+        ]);
+      }
       setArtifacts((current) => {
         const nextArtifacts = current.filter((item) => item.path !== artifact.path);
         return [...nextArtifacts, artifact].sort((left, right) =>
@@ -158,6 +236,9 @@ export default function DashboardPage() {
         );
       });
       setSelectedPath((current) => current || artifact.path);
+      if (artifact.path.toLowerCase().endsWith(".html")) {
+        setArtifactMode("preview");
+      }
     }
   }, []);
 
@@ -234,6 +315,7 @@ export default function DashboardPage() {
     setInput("");
     setArtifacts([]);
     setSelectedPath("");
+    setArtifactMode("preview");
     seenAgentEventsRef.current.clear();
     setStatus("planning");
     setLogs((current) => [...current, `query accepted: ${cleanQuery}`]);
@@ -349,7 +431,7 @@ export default function DashboardPage() {
                   }
                   key={message.id}
                 >
-                  {message.content}
+                  {renderMarkdown(message.content)}
                 </div>
               ))
             )}
@@ -418,10 +500,20 @@ export default function DashboardPage() {
             </div>
           </section>
 
-          <section className="grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] border-2 border-black bg-white p-3">
-            <h2 className="border-b-2 border-black pb-2 text-xs font-black uppercase">
-              Artifact Preview
-            </h2>
+          <section className="grid min-h-0 grid-rows-[auto_auto_auto_minmax(0,1fr)] border-2 border-black bg-white p-3">
+            <div className="flex items-center justify-between border-b-2 border-black pb-2">
+              <h2 className="text-xs font-black uppercase">Artifacts</h2>
+              {openArtifactUrl ? (
+                <a
+                  className="border-2 border-black bg-yellow-300 px-2 py-1 text-[10px] font-black uppercase text-black"
+                  href={openArtifactUrl}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  Open
+                </a>
+              ) : null}
+            </div>
             <div className="mt-3 flex flex-wrap gap-2">
               {artifacts.length === 0 ? (
                 <span className="text-xs font-black uppercase">No artifacts yet</span>
@@ -442,17 +534,44 @@ export default function DashboardPage() {
                 ))
               )}
             </div>
+            <div className="mt-3 grid grid-cols-2 border-2 border-black text-xs font-black uppercase">
+              <button
+                className={
+                  artifactMode === "preview"
+                    ? "bg-yellow-300 px-2 py-2"
+                    : "bg-white px-2 py-2 hover:bg-yellow-300"
+                }
+                disabled={!activeArtifact}
+                onClick={() => setArtifactMode("preview")}
+                type="button"
+              >
+                Preview
+              </button>
+              <button
+                className={
+                  artifactMode === "code"
+                    ? "border-l-2 border-black bg-yellow-300 px-2 py-2"
+                    : "border-l-2 border-black bg-white px-2 py-2 hover:bg-yellow-300"
+                }
+                disabled={!activeArtifact}
+                onClick={() => setArtifactMode("code")}
+                type="button"
+              >
+                Code
+              </button>
+            </div>
             <div className="mt-3 min-h-0 border-2 border-black bg-[#f5f2eb]">
-              {previewUrl ? (
+              {artifactMode === "preview" && previewUrl ? (
                 <iframe
-                  className="h-full min-h-[220px] w-full bg-white"
+                  className="h-full min-h-[320px] w-full bg-white"
                   sandbox="allow-scripts allow-forms"
                   src={previewUrl}
                   title={`Preview ${activeArtifact?.path}`}
                 />
               ) : (
-                <pre className="h-full min-h-[220px] overflow-auto whitespace-pre-wrap p-3 text-xs font-black leading-5">
-                  {activeArtifact?.content || "Select an HTML artifact to preview."}
+                <pre className="h-full min-h-[320px] overflow-auto whitespace-pre-wrap p-3 text-xs font-black leading-5">
+                  {activeArtifact?.content ||
+                    "Select an artifact. HTML files can be previewed and opened in the browser."}
                 </pre>
               )}
             </div>
