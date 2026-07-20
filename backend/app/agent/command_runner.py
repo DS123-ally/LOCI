@@ -44,12 +44,27 @@ class CommandRunner:
         ensure_inside_workspace(workspace, workspace)
         args = self._validate_command(command)
 
-        process = await asyncio.create_subprocess_exec(
-            *args,
-            cwd=workspace,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *args,
+                cwd=workspace,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            return CommandResult(
+                command=command,
+                exit_code=127,
+                stdout="",
+                stderr=f"Command not found on PATH: {args[0]}",
+            )
+        except OSError as exc:
+            return CommandResult(
+                command=command,
+                exit_code=1,
+                stdout="",
+                stderr=f"Could not start command '{args[0]}': {exc}",
+            )
 
         try:
             stdout_bytes, stderr_bytes = await asyncio.wait_for(

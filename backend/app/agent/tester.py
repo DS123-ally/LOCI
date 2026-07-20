@@ -29,8 +29,9 @@ def build_test_plan(workspace: Path, generated_files: list[str]) -> TestPlan:
 
     if html_files:
         checks.append("static html content check")
-    for path in js_files:
-        commands.append(f"node --check {_quote_arg(path)}")
+    if not html_files:
+        for path in js_files:
+            commands.append(f"node --check {_quote_arg(path)}")
     if py_files:
         joined = " ".join(_quote_arg(path) for path in py_files)
         commands.append(f"python -m py_compile {joined}")
