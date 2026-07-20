@@ -1,7 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+type AgentStatus =
+  | "idle"
+  | "clarifying"
+  | "planning"
+  | "generating"
+  | "testing"
+  | "fixing"
+  | "done"
+  | "blocked"
+  | "error";
 
 type Message = {
   id: number;
@@ -9,121 +20,242 @@ type Message = {
   content: string;
 };
 
-type AgentResponse = {
-  reply?: string;
-  codeOutput?: string;
-  logs?: string[];
-  model?: string;
-  error?: string;
-  details?: string;
-  setup?: string;
+type AgentEvent = {
+  type: "status" | "log" | "agent_message" | "code_output" | "error";
+  message?: string;
+  value?: AgentStatus;
+  path?: string;
+  content?: string;
 };
 
-const menuItems = ["Dashboard", "Modules", "Prompt Core", "System Logs"];
-const bottomItems = ["Settings", "Docs"];
+type Artifact = {
+  path: string;
+  content: string;
+};
 
-const quickActions = [
-  "Build a Simple Game",
-  "Python Evaluation",
-  "Analyze Data",
-  "Rest API",
+const backendUrl =
+  process.env.NEXT_PUBLIC_LOCI_BACKEND_URL ?? "http://localhost:8000";
+
+const menuItems = [
+  { label: "Dashboard", href: "/dashboard" },
+  { label: "Modules", href: "/modules" },
+  { label: "Prompt Core", href: "/prompt-core" },
+  { label: "System Logs", href: "/system-logs" },
+];
+const bottomItems = [
+  { label: "Settings", href: "/settings" },
+  { label: "Docs", href: "/docs" },
 ];
 
-const statusItems = ["Generating", "Testing", "Fixing"];
+const quickActions = [
+  {
+    label: "Build a Simple Game",
+    prompt: "Build a simple browser game using HTML, CSS, and JavaScript.",
+  },
+  {
+    label: "Python Evaluation",
+    prompt: "Create a Python script that evaluates a dataset and prints insights.",
+  },
+  {
+    label: "Analyze Data",
+    prompt: "Analyze a CSV dataset and summarize key trends.",
+  },
+  {
+    label: "Rest API",
+    prompt: "Build a FastAPI REST API with basic CRUD endpoints.",
+  },
+];
+
+const statusItems: AgentStatus[] = ["generating", "testing", "fixing"];
+
+function encodeFilePath(path: string) {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
 
 export default function DashboardPage() {
   const messageId = useRef(1);
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const [sessionId, setSessionId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [logs, setLogs] = useState<string[]>([]);
-  const [codeOutput, setCodeOutput] = useState("");
-  const [status, setStatus] = useState<"Idle" | "Generating" | "Done" | "Error">(
-    "Idle",
-  );
-  const [model, setModel] = useState("gemma4:e4b");
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [selectedPath, setSelectedPath] = useState("");
+  const [status, setStatus] = useState<AgentStatus>("idle");
+  const [model] = useState("gemma4:e4b");
 
-  const activeStatus = useMemo(() => status.toLowerCase(), [status]);
+  const activeArtifact = useMemo(
+    () => artifacts.find((artifact) => artifact.path === selectedPath),
+    [artifacts, selectedPath],
+  );
+  const isRunning = ["planning", "generating", "testing", "fixing"].includes(status);
+  const previewUrl =
+    sessionId && activeArtifact?.path.toLowerCase().endsWith(".html")
+      ? `${backendUrl}/api/sessions/${sessionId}/preview/${encodeFilePath(
+          activeArtifact.path,
+        )}`
+      : "";
+
+  const handleAgentEvent = useCallback((event: AgentEvent) => {
+    if (event.type === "status" && event.value) {
+      setStatus(event.value);
+      return;
+    }
+
+    if (event.type === "log" && event.message) {
+      const message = event.message;
+      setLogs((current) => [...current, message]);
+      return;
+    }
+
+    if (event.type === "agent_message" && event.message) {
+      const message = event.message;
+      setMessages((current) => [
+        ...current,
+        {
+          id: messageId.current++,
+          role: "agent",
+          content: message,
+        },
+      ]);
+      return;
+    }
+
+    if (event.type === "error" && event.message) {
+      const message = event.message;
+      setMessages((current) => [
+        ...current,
+        {
+          id: messageId.current++,
+          role: "agent",
+          content: message,
+        },
+      ]);
+      setLogs((current) => [...current, message]);
+      return;
+    }
+
+    if (event.type === "code_output" && event.path) {
+      const artifact = {
+        path: event.path,
+        content: event.content ?? "",
+      };
+      setArtifacts((current) => {
+        const nextArtifacts = current.filter((item) => item.path !== artifact.path);
+        return [...nextArtifacts, artifact].sort((left, right) =>
+          left.path.localeCompare(right.path),
+        );
+      });
+      setSelectedPath((current) => current || artifact.path);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function createSession() {
+      try {
+        const response = await fetch(`${backendUrl}/api/sessions`, {
+          method: "POST",
+        });
+        const data = (await response.json()) as {
+          session_id?: string;
+          detail?: string;
+        };
+
+        if (!response.ok || !data.session_id) {
+          throw new Error(data.detail ?? "Could not create backend session.");
+        }
+
+        if (cancelled) {
+          return;
+        }
+
+        setSessionId(data.session_id);
+        setLogs([`session created: ${data.session_id}`]);
+        connectEvents(data.session_id);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setStatus("error");
+        setLogs([`backend connection failed: ${message}`]);
+      }
+    }
+
+    function connectEvents(nextSessionId: string) {
+      eventSourceRef.current?.close();
+      const source = new EventSource(
+        `${backendUrl}/api/sessions/${nextSessionId}/events`,
+      );
+      eventSourceRef.current = source;
+
+      source.onmessage = (event) => {
+        const data = JSON.parse(event.data) as AgentEvent;
+        handleAgentEvent(data);
+      };
+      source.onerror = () => {
+        setLogs((current) => [...current, "event stream disconnected"]);
+      };
+    }
+
+    createSession();
+
+    return () => {
+      cancelled = true;
+      eventSourceRef.current?.close();
+    };
+  }, [handleAgentEvent]);
 
   async function sendQuery(query: string) {
     const cleanQuery = query.trim();
 
-    if (!cleanQuery || status === "Generating") {
+    if (!cleanQuery || isRunning || !sessionId) {
       return;
     }
 
-    const userMessage: Message = {
-      id: messageId.current++,
-      role: "user",
-      content: cleanQuery,
-    };
-
-    setMessages((current) => [...current, userMessage]);
-    setInput("");
-    setCodeOutput("");
-    setStatus("Generating");
-    setLogs([
-      `query accepted: ${cleanQuery}`,
-      "sending request to local ollama runtime",
+    setMessages((current) => [
+      ...current,
+      {
+        id: messageId.current++,
+        role: "user",
+        content: cleanQuery,
+      },
     ]);
+    setInput("");
+    setArtifacts([]);
+    setSelectedPath("");
+    setStatus("planning");
+    setLogs((current) => [...current, `query accepted: ${cleanQuery}`]);
 
     try {
-      const response = await fetch("/api/agent", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ message: cleanQuery }),
-      });
-      const data = (await response.json()) as AgentResponse;
-
-      if (!response.ok || data.error) {
-        const details = [data.error, data.details, data.setup]
-          .filter(Boolean)
-          .join("\n");
-
-        setMessages((current) => [
-          ...current,
-          {
-            id: messageId.current++,
-            role: "agent",
-            content: details,
-          },
-        ]);
-        setLogs((current) => [
-          ...current,
-          "request failed",
-          ...(data.details ? [data.details] : []),
-          ...(data.setup ? [`setup: ${data.setup}`] : []),
-        ]);
-        setStatus("Error");
-        return;
-      }
-
-      setMessages((current) => [
-        ...current,
+      const response = await fetch(
+        `${backendUrl}/api/sessions/${sessionId}/messages`,
         {
-          id: messageId.current++,
-          role: "agent",
-          content: data.reply ?? "",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ message: cleanQuery }),
         },
-      ]);
-      setCodeOutput(data.codeOutput ?? "");
-      setLogs((current) => [...current, ...(data.logs ?? [])]);
-      setModel(data.model ?? model);
-      setStatus("Done");
+      );
+      const data = (await response.json().catch(() => null)) as {
+        detail?: string;
+      } | null;
+
+      if (!response.ok) {
+        throw new Error(data?.detail ?? "Backend rejected the message.");
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-
+      setStatus("error");
+      setLogs((current) => [...current, `send failed: ${message}`]);
       setMessages((current) => [
         ...current,
         {
           id: messageId.current++,
           role: "agent",
-          content: `Cannot reach local agent endpoint.\n${message}`,
+          content: `Cannot reach Loci backend.\n${message}`,
         },
       ]);
-      setLogs((current) => [...current, "network error", message]);
-      setStatus("Error");
     }
   }
 
@@ -134,7 +266,7 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-[#f5f2eb] font-mono text-black">
-      <div className="grid min-h-screen grid-cols-[150px_minmax(0,1fr)_260px] grid-rows-[40px_minmax(0,1fr)]">
+      <div className="grid min-h-screen grid-cols-[150px_minmax(0,1fr)_340px] grid-rows-[40px_minmax(0,1fr)]">
         <aside className="row-span-2 flex flex-col border-r-2 border-black bg-[#f5f2eb]">
           <div className="border-b-2 border-black p-2">
             <Link
@@ -147,18 +279,18 @@ export default function DashboardPage() {
 
           <nav className="grid gap-3 p-3 text-xs font-black uppercase">
             {menuItems.map((item) => (
-              <Link className="flex items-center gap-2" href="/dashboard" key={item}>
+              <Link className="flex items-center gap-2" href={item.href} key={item.label}>
                 <span className="h-2 w-2 border-2 border-black bg-white" />
-                {item}
+                {item.label}
               </Link>
             ))}
           </nav>
 
           <div className="mt-auto grid gap-3 border-t-2 border-black p-3 text-xs font-black uppercase">
             {bottomItems.map((item) => (
-              <Link className="flex items-center gap-2" href="/" key={item}>
+              <Link className="flex items-center gap-2" href={item.href} key={item.label}>
                 <span className="h-2 w-2 border-2 border-black bg-white" />
-                {item}
+                {item.label}
               </Link>
             ))}
           </div>
@@ -173,7 +305,7 @@ export default function DashboardPage() {
           </Link>
 
           <div className="flex items-center gap-3">
-            <span>SYNC</span>
+            <span>{sessionId || "NO SESSION"}</span>
             <span className="border-2 border-black bg-white px-2 py-1">
               {model}
             </span>
@@ -186,14 +318,14 @@ export default function DashboardPage() {
               What Can I Build For You?
             </h1>
             <p className="mt-2 text-xs font-black uppercase">
-              Ask any query. Loci sends it to local Gemma through Ollama.
+              Ask a task. Loci streams artifacts from the FastAPI agent.
             </p>
           </div>
 
           <div className="min-h-0 space-y-4 overflow-auto border-2 border-black bg-[#f5f2eb] p-4">
             {messages.length === 0 ? (
               <div className="border-2 border-black bg-white p-3 text-xs font-black uppercase leading-5">
-                No mock data loaded. Send a query to start the local agent.
+                Start a session by sending a query.
               </div>
             ) : (
               messages.map((message) => (
@@ -214,13 +346,13 @@ export default function DashboardPage() {
           <div className="mt-3 flex flex-wrap gap-2">
             {quickActions.map((action) => (
               <button
-                className="border-2 border-black bg-white px-3 py-2 text-xs font-black uppercase hover:bg-yellow-300"
-                disabled={status === "Generating"}
-                key={action}
-                onClick={() => void sendQuery(action)}
+                className="border-2 border-black bg-white px-3 py-2 text-xs font-black uppercase hover:bg-yellow-300 disabled:bg-[#f5f2eb]"
+                disabled={isRunning || !sessionId}
+                key={action.label}
+                onClick={() => void sendQuery(action.prompt)}
                 type="button"
               >
-                {action}
+                {action.label}
               </button>
             ))}
           </div>
@@ -231,7 +363,7 @@ export default function DashboardPage() {
           >
             <input
               className="bg-white px-3 py-3 text-xs font-black uppercase outline-none"
-              disabled={status === "Generating"}
+              disabled={isRunning || !sessionId}
               onChange={(event) => setInput(event.target.value)}
               placeholder="Describe the app you want to generate..."
               type="text"
@@ -239,15 +371,15 @@ export default function DashboardPage() {
             />
             <button
               className="border-l-2 border-black bg-black text-xs font-black uppercase text-white disabled:bg-white disabled:text-black"
-              disabled={status === "Generating"}
+              disabled={isRunning || !sessionId}
               type="submit"
             >
-              {status === "Generating" ? "Wait" : "Send"}
+              {isRunning ? "Wait" : "Send"}
             </button>
           </form>
         </section>
 
-        <aside className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 border-l-2 border-black bg-[#f5f2eb] p-3">
+        <aside className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)_minmax(180px,260px)] gap-3 border-l-2 border-black bg-[#f5f2eb] p-3">
           <section className="border-2 border-black bg-[#f5f2eb] p-3">
             <h2 className="border-b-2 border-black pb-2 text-xs font-black uppercase">
               Agent Status
@@ -260,7 +392,7 @@ export default function DashboardPage() {
                 >
                   <span
                     className={
-                      activeStatus === item.toLowerCase()
+                      status === item
                         ? "h-2 w-2 border-2 border-black bg-yellow-300"
                         : "h-2 w-2 border-2 border-black bg-white"
                     }
@@ -274,26 +406,57 @@ export default function DashboardPage() {
             </div>
           </section>
 
+          <section className="grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] border-2 border-black bg-white p-3">
+            <h2 className="border-b-2 border-black pb-2 text-xs font-black uppercase">
+              Artifact Preview
+            </h2>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {artifacts.length === 0 ? (
+                <span className="text-xs font-black uppercase">No artifacts yet</span>
+              ) : (
+                artifacts.map((artifact) => (
+                  <button
+                    className={
+                      selectedPath === artifact.path
+                        ? "border-2 border-black bg-yellow-300 px-2 py-1 text-xs font-black uppercase"
+                        : "border-2 border-black bg-white px-2 py-1 text-xs font-black uppercase hover:bg-yellow-300"
+                    }
+                    key={artifact.path}
+                    onClick={() => setSelectedPath(artifact.path)}
+                    type="button"
+                  >
+                    {artifact.path}
+                  </button>
+                ))
+              )}
+            </div>
+            <div className="mt-3 min-h-0 border-2 border-black bg-[#f5f2eb]">
+              {previewUrl ? (
+                <iframe
+                  className="h-full min-h-[220px] w-full bg-white"
+                  sandbox="allow-scripts allow-forms"
+                  src={previewUrl}
+                  title={`Preview ${activeArtifact?.path}`}
+                />
+              ) : (
+                <pre className="h-full min-h-[220px] overflow-auto whitespace-pre-wrap p-3 text-xs font-black leading-5">
+                  {activeArtifact?.content || "Select an HTML artifact to preview."}
+                </pre>
+              )}
+            </div>
+          </section>
+
           <section className="min-h-0 border-2 border-black bg-black p-3">
             <h2 className="border-b-2 border-black pb-2 text-xs font-black uppercase text-white">
               Logs
             </h2>
             <div className="mt-3 max-h-48 overflow-auto text-xs font-black uppercase leading-6 text-yellow-300">
               {logs.length === 0 ? (
-                <p>Awaiting first query</p>
+                <p>Awaiting backend session</p>
               ) : (
                 logs.map((log, index) => <p key={`${log}-${index}`}>{log}</p>)
               )}
             </div>
-          </section>
-
-          <section className="border-2 border-black bg-white p-3">
-            <h2 className="border-b-2 border-black pb-2 text-xs font-black uppercase">
-              Code Output
-            </h2>
-            <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap text-xs font-black leading-5">
-              {codeOutput || "No output yet."}
-            </pre>
           </section>
         </aside>
       </div>
