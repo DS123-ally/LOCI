@@ -1,0 +1,7 @@
+backend/sessions/*
+!backend/sessions/.gitkeep
+backend/.venv/
+__pycache__/
+.pytest_cache/
+.next/
+node_modules/
