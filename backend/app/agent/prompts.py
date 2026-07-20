@@ -35,6 +35,20 @@ Rules:
 - prefer simple local code and minimal dependencies
 - never write outside the requested app/project files"""
 
+REPAIR_PROMPT = """Repair the generated files using the failing test output.
+
+Output only changed files in this exact format:
+<file path="index.html">
+...
+</file>
+
+Rules:
+- no markdown fences
+- no commentary outside file blocks
+- preserve working files unless a change is required
+- make the smallest complete fix
+- do not add external services or cloud dependencies"""
+
 PLANNER_CHAT_PROMPT = ChatPromptTemplate.from_messages(
     [
         ("system", SYSTEM_PROMPT),
@@ -48,6 +62,17 @@ GENERATOR_CHAT_PROMPT = ChatPromptTemplate.from_messages(
         (
             "user",
             "{generator_prompt}\n\nTask:\n{user_message}\n\nExecution plan:\n{plan}",
+        ),
+    ],
+)
+
+REPAIR_CHAT_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        ("system", SYSTEM_PROMPT),
+        (
+            "user",
+            "{repair_prompt}\n\nTask:\n{user_message}\n\nPlan:\n{plan}\n\n"
+            "Generated output:\n{generated_output}\n\nFailing test output:\n{test_output}",
         ),
     ],
 )
@@ -66,6 +91,22 @@ def build_generator_messages(user_message: str, plan: str) -> list[dict[str, str
         generator_prompt=GENERATOR_PROMPT,
         user_message=user_message,
         plan=plan,
+    )
+    return [_to_ollama_message(message) for message in rendered_messages]
+
+
+def build_repair_messages(
+    user_message: str,
+    plan: str,
+    generated_output: str,
+    test_output: str,
+) -> list[dict[str, str]]:
+    rendered_messages = REPAIR_CHAT_PROMPT.format_messages(
+        repair_prompt=REPAIR_PROMPT,
+        user_message=user_message,
+        plan=plan,
+        generated_output=generated_output,
+        test_output=test_output,
     )
     return [_to_ollama_message(message) for message in rendered_messages]
 
