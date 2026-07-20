@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from .config import Settings
-from .models import AgentEvent, FileSummary
+from .models import AgentEvent, ArtifactSummary, FileSummary
 
 
 class SessionManager:
@@ -71,6 +71,35 @@ class SessionManager:
             raise HTTPException(status_code=413, detail="File is too large.")
         return target.read_text(encoding="utf-8")
 
+    def write_workspace_file(
+        self,
+        session_id: str,
+        file_path: str,
+        content: str,
+    ) -> FileSummary:
+        workspace = self.workspace_dir(session_id)
+        self.ensure(session_id)
+        encoded_content = content.encode("utf-8")
+        if len(encoded_content) > self.settings.max_file_size_bytes:
+            raise HTTPException(status_code=413, detail=f"File is too large: {file_path}")
+
+        target = self.safe_workspace_path(workspace, file_path)
+        current_size = self._workspace_size(workspace)
+        existing_size = target.stat().st_size if target.exists() and target.is_file() else 0
+        projected_size = current_size - existing_size + len(encoded_content)
+        if projected_size > self.settings.max_workspace_size_bytes:
+            raise HTTPException(status_code=413, detail="Workspace size limit exceeded.")
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+        summary = FileSummary(
+            path=target.relative_to(workspace).as_posix(),
+            size=target.stat().st_size,
+        )
+        self._record_artifact(session_id, summary)
+        return summary
+
     def safe_workspace_path(self, workspace: Path, file_path: str) -> Path:
         raw_path = Path(file_path)
         if raw_path.is_absolute() or ".." in raw_path.parts:
@@ -96,6 +125,17 @@ class SessionManager:
 
     def _write_json(self, path: Path, value: object) -> None:
         path.write_text(json.dumps(value, indent=2), encoding="utf-8")
+
+    def _workspace_size(self, workspace: Path) -> int:
+        return sum(path.stat().st_size for path in workspace.rglob("*") if path.is_file())
+
+    def _record_artifact(self, session_id: str, summary: FileSummary) -> None:
+        artifacts_path = self.session_dir(session_id) / "artifacts.json"
+        artifacts = json.loads(artifacts_path.read_text(encoding="utf-8"))
+        artifact = ArtifactSummary(path=summary.path, size=summary.size).model_dump()
+        artifacts = [item for item in artifacts if item.get("path") != summary.path]
+        artifacts.append(artifact)
+        self._write_json(artifacts_path, sorted(artifacts, key=lambda item: item["path"]))
 
 
 def seed_session_events(session_manager: SessionManager, session_id: str) -> None:

@@ -20,10 +20,35 @@ Return compact JSON with these keys:
 
 Prefer minimal local dependencies. Do not include markdown."""
 
+GENERATOR_PROMPT = """Generate complete runnable files for the user's coding task.
+Use the execution plan as guidance.
+
+Output only file blocks in this exact format:
+<file path="index.html">
+...
+</file>
+
+Rules:
+- no markdown fences
+- no commentary outside file blocks
+- include every file needed to run the result
+- prefer simple local code and minimal dependencies
+- never write outside the requested app/project files"""
+
 PLANNER_CHAT_PROMPT = ChatPromptTemplate.from_messages(
     [
         ("system", SYSTEM_PROMPT),
         ("user", "{planner_prompt}\n\nTask:\n{user_message}"),
+    ],
+)
+
+GENERATOR_CHAT_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        ("system", SYSTEM_PROMPT),
+        (
+            "user",
+            "{generator_prompt}\n\nTask:\n{user_message}\n\nExecution plan:\n{plan}",
+        ),
     ],
 )
 
@@ -32,6 +57,15 @@ def build_planner_messages(user_message: str) -> list[dict[str, str]]:
     rendered_messages = PLANNER_CHAT_PROMPT.format_messages(
         planner_prompt=PLANNER_PROMPT,
         user_message=user_message,
+    )
+    return [_to_ollama_message(message) for message in rendered_messages]
+
+
+def build_generator_messages(user_message: str, plan: str) -> list[dict[str, str]]:
+    rendered_messages = GENERATOR_CHAT_PROMPT.format_messages(
+        generator_prompt=GENERATOR_PROMPT,
+        user_message=user_message,
+        plan=plan,
     )
     return [_to_ollama_message(message) for message in rendered_messages]
 
