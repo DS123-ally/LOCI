@@ -75,6 +75,7 @@ function encodeFilePath(path: string) {
 export default function DashboardPage() {
   const messageId = useRef(1);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const seenAgentEventsRef = useRef(new Set<string>());
   const [sessionId, setSessionId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -110,6 +111,11 @@ export default function DashboardPage() {
 
     if (event.type === "agent_message" && event.message) {
       const message = event.message;
+      const eventKey = `${event.type}:${message}`;
+      if (seenAgentEventsRef.current.has(eventKey)) {
+        return;
+      }
+      seenAgentEventsRef.current.add(eventKey);
       setMessages((current) => [
         ...current,
         {
@@ -123,6 +129,11 @@ export default function DashboardPage() {
 
     if (event.type === "error" && event.message) {
       const message = event.message;
+      const eventKey = `${event.type}:${message}`;
+      if (seenAgentEventsRef.current.has(eventKey)) {
+        return;
+      }
+      seenAgentEventsRef.current.add(eventKey);
       setMessages((current) => [
         ...current,
         {
@@ -223,6 +234,7 @@ export default function DashboardPage() {
     setInput("");
     setArtifacts([]);
     setSelectedPath("");
+    seenAgentEventsRef.current.clear();
     setStatus("planning");
     setLogs((current) => [...current, `query accepted: ${cleanQuery}`]);
 

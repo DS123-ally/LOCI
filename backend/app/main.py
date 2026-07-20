@@ -1,6 +1,6 @@
-from fastapi import BackgroundTasks, FastAPI
+from fastapi import BackgroundTasks, FastAPI, Header
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
 
 from .agent.loop import AgentLoop
 from .config import get_settings
@@ -52,10 +52,14 @@ async def send_message(
 
 
 @app.get("/api/sessions/{session_id}/events")
-async def stream_events(session_id: str) -> StreamingResponse:
+async def stream_events(
+    session_id: str,
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+) -> StreamingResponse:
     session_manager.ensure(session_id)
     event_store = EventStore(session_manager.events_path(session_id))
-    return StreamingResponse(event_store.stream(), media_type="text/event-stream")
+    offset = int(last_event_id) if last_event_id and last_event_id.isdigit() else 0
+    return StreamingResponse(event_store.stream(offset), media_type="text/event-stream")
 
 
 @app.get("/api/sessions/{session_id}/files", response_model=FilesResponse)
@@ -68,8 +72,8 @@ def read_file(session_id: str, file_path: str) -> PlainTextResponse:
     return PlainTextResponse(session_manager.read_file(session_id, file_path))
 
 
-@app.get("/api/sessions/{session_id}/preview/{file_path:path}")
-def preview_file(session_id: str, file_path: str) -> HTMLResponse | PlainTextResponse:
+@app.get("/api/sessions/{session_id}/preview/{file_path:path}", response_model=None)
+def preview_file(session_id: str, file_path: str) -> Response:
     content = session_manager.read_file(session_id, file_path)
     if file_path.lower().endswith((".html", ".htm")):
         return HTMLResponse(content)
