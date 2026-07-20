@@ -1,0 +1,78 @@
+from fastapi import BackgroundTasks, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse, StreamingResponse
+
+from .agent.loop import AgentLoop
+from .config import get_settings
+from .events import EventStore
+from .models import (
+    CreateSessionResponse,
+    FilesResponse,
+    MessageRequest,
+    MessageResponse,
+)
+from .ollama_client import OllamaClient
+from .sessions import SessionManager, seed_session_events
+
+settings = get_settings()
+session_manager = SessionManager(settings)
+ollama_client = OllamaClient(settings)
+
+app = FastAPI(title="Loci Backend")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok", "app": settings.app_name}
+
+
+@app.post("/api/sessions", response_model=CreateSessionResponse)
+def create_session() -> CreateSessionResponse:
+    session_id = session_manager.create()
+    seed_session_events(session_manager, session_id)
+    return CreateSessionResponse(session_id=session_id, status="created")
+
+
+@app.post("/api/sessions/{session_id}/messages", response_model=MessageResponse)
+async def send_message(
+    session_id: str,
+    request: MessageRequest,
+    background_tasks: BackgroundTasks,
+) -> MessageResponse:
+    session_manager.add_message(session_id, "user", request.message.strip())
+    background_tasks.add_task(run_agent, session_id, request.message.strip())
+    return MessageResponse(session_id=session_id, accepted=True)
+
+
+@app.get("/api/sessions/{session_id}/events")
+async def stream_events(session_id: str) -> StreamingResponse:
+    session_manager.ensure(session_id)
+    event_store = EventStore(session_manager.events_path(session_id))
+    return StreamingResponse(event_store.stream(), media_type="text/event-stream")
+
+
+@app.get("/api/sessions/{session_id}/files", response_model=FilesResponse)
+def list_files(session_id: str) -> FilesResponse:
+    return FilesResponse(files=session_manager.list_files(session_id))
+
+
+@app.get("/api/sessions/{session_id}/files/{file_path:path}")
+def read_file(session_id: str, file_path: str) -> PlainTextResponse:
+    return PlainTextResponse(session_manager.read_file(session_id, file_path))
+
+
+async def run_agent(session_id: str, message: str) -> None:
+    event_store = EventStore(session_manager.events_path(session_id))
+    agent_loop = AgentLoop(
+        session_manager=session_manager,
+        event_store=event_store,
+        ollama_client=ollama_client,
+    )
+    await agent_loop.run(session_id, message)

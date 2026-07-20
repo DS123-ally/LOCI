@@ -1,0 +1,102 @@
+import asyncio
+import shlex
+from dataclasses import dataclass
+from pathlib import Path
+
+from .workspace import ensure_inside_workspace
+from ..config import Settings
+
+
+BLOCKED_FRAGMENTS = (
+    "rm -rf",
+    "del /s",
+    "format",
+    "shutdown",
+    "reboot",
+    "git push",
+    "git reset --hard",
+)
+
+
+@dataclass
+class CommandResult:
+    command: str
+    exit_code: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+
+    @property
+    def combined_output(self) -> str:
+        return "\n".join(part for part in (self.stdout, self.stderr) if part).strip()
+
+
+class CommandBlocked(ValueError):
+    pass
+
+
+class CommandRunner:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    async def run(self, command: str, workspace: Path) -> CommandResult:
+        workspace = workspace.resolve()
+        ensure_inside_workspace(workspace, workspace)
+        args = self._validate_command(command)
+
+        process = await asyncio.create_subprocess_exec(
+            *args,
+            cwd=workspace,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        try:
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                process.communicate(),
+                timeout=self.settings.command_timeout_seconds,
+            )
+            timed_out = False
+        except TimeoutError:
+            process.kill()
+            stdout_bytes, stderr_bytes = await process.communicate()
+            timed_out = True
+
+        stdout = self._decode(stdout_bytes)
+        stderr = self._decode(stderr_bytes)
+        return CommandResult(
+            command=command,
+            exit_code=process.returncode if process.returncode is not None else 1,
+            stdout=stdout,
+            stderr=stderr,
+            timed_out=timed_out,
+        )
+
+    def _validate_command(self, command: str) -> list[str]:
+        clean_command = command.strip()
+        lowered = clean_command.lower()
+        if not clean_command:
+            raise CommandBlocked("Empty command is not allowed.")
+        if any(fragment in lowered for fragment in BLOCKED_FRAGMENTS):
+            raise CommandBlocked("Command is blocked by safety policy.")
+
+        try:
+            args = shlex.split(clean_command, posix=False)
+        except ValueError as exc:
+            raise CommandBlocked(f"Could not parse command: {exc}") from exc
+
+        if not args:
+            raise CommandBlocked("Empty command is not allowed.")
+
+        executable = Path(args[0]).name.lower()
+        if executable.endswith(".exe"):
+            executable = executable[:-4]
+        if executable not in self.settings.allowed_commands:
+            allowed = ", ".join(self.settings.allowed_commands)
+            raise CommandBlocked(f"Command '{args[0]}' is not allowed. Allowed: {allowed}.")
+
+        return args
+
+    def _decode(self, output: bytes) -> str:
+        text = output.decode("utf-8", errors="replace")
+        return text[: self.settings.max_command_output_chars]
