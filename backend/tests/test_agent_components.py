@@ -69,10 +69,21 @@ def test_missing_linked_assets_can_be_synthesized() -> None:
         "failed static checks: missing linked assets: script.js, style.css",
     )
 
-    assert [(file.path, file.content) for file in files] == [
-        ("script.js", '"use strict";\n'),
-        ("style.css", "html, body { margin: 0; }\n"),
-    ]
+    assert [file.path for file in files] == ["script.js", "style.css"]
+    assert "DOMContentLoaded" in files[0].content
+    assert ".hero" in files[1].content
+    assert len(files[1].content) > 400
+
+
+def test_thin_linked_stylesheets_can_be_synthesized() -> None:
+    files = synthesize_missing_linked_assets(
+        "failed static checks: linked stylesheets need meaningful design content: "
+        "style.css",
+    )
+
+    assert len(files) == 1
+    assert files[0].path == "style.css"
+    assert ".feature-grid" in files[0].content
 
 
 def test_repair_node_synthesizes_missing_assets_when_model_omits_file_blocks(
@@ -108,10 +119,8 @@ def test_repair_node_synthesizes_missing_assets_when_model_omits_file_blocks(
     )
 
     assert state["generated_files"] == ["index.html", "script.js", "style.css"]
-    assert session_manager.read_file(session_id, "script.js") == '"use strict";\n'
-    assert session_manager.read_file(session_id, "style.css") == (
-        "html, body { margin: 0; }\n"
-    )
+    assert "DOMContentLoaded" in session_manager.read_file(session_id, "script.js")
+    assert ".hero" in session_manager.read_file(session_id, "style.css")
 
 
 def test_dangerous_command_is_blocked(settings: Settings) -> None:
@@ -158,6 +167,27 @@ def test_html_requires_linked_assets_in_same_generation(
 
     assert result.passed is False
     assert "linked assets were not regenerated: style.css" in result.summary
+
+
+def test_html_rejects_tiny_linked_stylesheet(
+    tmp_path: Path,
+    settings: Settings,
+) -> None:
+    (tmp_path / "index.html").write_text('<link rel="stylesheet" href="style.css">')
+    (tmp_path / "style.css").write_text("html, body { margin: 0; }")
+    result = asyncio.run(
+        run_tests(
+            workspace=tmp_path,
+            generated_files=["index.html", "style.css"],
+            command_runner=CommandRunner(settings),
+        ),
+    )
+
+    assert result.passed is False
+    assert (
+        "linked stylesheets need meaningful design content: style.css"
+        in result.summary
+    )
 
 
 def test_html_rejects_external_preview_assets(

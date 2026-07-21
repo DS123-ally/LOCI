@@ -51,7 +51,10 @@ Rules:
 - preserve working files unless a change is required
 - make the smallest complete fix
 - if checks report missing linked assets, output each missing asset as a
-  <file path="..."> block even if the file only needs minimal valid content
+  <file path="..."> block
+- if checks report a linked stylesheet needs meaningful design content, output
+  a complete responsive stylesheet with layout, spacing, typography, colors,
+  buttons, cards, forms, navigation, and mobile states
 - do not add external services or cloud dependencies"""
 
 CHAT_PROMPT = """Answer the user's question clearly and concisely.

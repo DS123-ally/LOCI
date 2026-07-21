@@ -132,6 +132,20 @@ def _run_static_checks(workspace: Path, generated_files: list[str], checks: list
                     + ", ".join(sorted(set(missing_from_generation)))
                 )
 
+            thin_stylesheets = [
+                (Path(html_file).parent / stylesheet).as_posix()
+                for stylesheet in parser.local_stylesheets
+                if _stylesheet_needs_design_content(
+                    workspace / (Path(html_file).parent / stylesheet).as_posix(),
+                )
+            ]
+            if thin_stylesheets:
+                return (
+                    "failed static checks: linked stylesheets need meaningful "
+                    "design content: "
+                    + ", ".join(sorted(set(thin_stylesheets)))
+                )
+
     return f"passed static checks: {', '.join(checks)}"
 
 
@@ -152,6 +166,15 @@ def _quote_arg(value: str) -> str:
     return value
 
 
+def _stylesheet_needs_design_content(stylesheet: Path) -> bool:
+    try:
+        content = stylesheet.read_text(encoding="utf-8").strip()
+    except OSError:
+        return True
+
+    return len(content) < 400 or content.count("{") < 8
+
+
 class LocalAssetParser(HTMLParser):
     ASSET_ATTRIBUTES = {
         "img": "src",
@@ -164,6 +187,7 @@ class LocalAssetParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.local_assets: set[str] = set()
+        self.local_stylesheets: set[str] = set()
         self.external_assets: set[str] = set()
 
     def handle_starttag(
@@ -188,3 +212,6 @@ class LocalAssetParser(HTMLParser):
         clean_path = unquote(parsed.path).lstrip("/")
         if clean_path:
             self.local_assets.add(clean_path)
+            rel = (attribute_map.get("rel") or "").lower().split()
+            if tag.lower() == "link" and "stylesheet" in rel:
+                self.local_stylesheets.add(clean_path)
