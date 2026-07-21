@@ -12,6 +12,10 @@ FILE_BLOCK_PATTERN = re.compile(
     r'<file\s+path=["\'](?P<path>[^"\']+)["\']\s*>(?P<content>.*?)</file>',
     re.DOTALL | re.IGNORECASE,
 )
+MISSING_LINKED_ASSETS_PATTERN = re.compile(
+    r"failed static checks: missing linked assets: (?P<paths>[^\n]+)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -61,6 +65,24 @@ def write_generated_files(
     return summaries
 
 
+def synthesize_missing_linked_assets(test_output: str) -> list[GeneratedFile]:
+    match = None
+    for candidate in MISSING_LINKED_ASSETS_PATTERN.finditer(test_output):
+        match = candidate
+    if match is None:
+        return []
+
+    generated_files: list[GeneratedFile] = []
+    for raw_path in match.group("paths").split(","):
+        path = raw_path.strip()
+        if not path:
+            continue
+        generated_files.append(
+            GeneratedFile(path=path, content=_placeholder_content_for(path)),
+        )
+    return generated_files
+
+
 def _clean_content(content: str) -> str:
     clean_content = content
     if clean_content.startswith("\n"):
@@ -68,3 +90,17 @@ def _clean_content(content: str) -> str:
     if clean_content.endswith("\n"):
         clean_content = clean_content[:-1]
     return clean_content
+
+
+def _placeholder_content_for(path: str) -> str:
+    lower_path = path.lower()
+    if lower_path.endswith(".css"):
+        return "html, body { margin: 0; }\n"
+    if lower_path.endswith(".js"):
+        return '"use strict";\n'
+    if lower_path.endswith(".svg"):
+        return (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" '
+            'viewBox="0 0 1 1"></svg>\n'
+        )
+    return ""

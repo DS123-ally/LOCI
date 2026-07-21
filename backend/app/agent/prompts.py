@@ -50,6 +50,8 @@ Rules:
 - no commentary outside file blocks
 - preserve working files unless a change is required
 - make the smallest complete fix
+- if checks report missing linked assets, output each missing asset as a
+  <file path="..."> block even if the file only needs minimal valid content
 - do not add external services or cloud dependencies"""
 
 CHAT_PROMPT = """Answer the user's question clearly and concisely.

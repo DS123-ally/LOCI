@@ -178,6 +178,7 @@ class LociAgentGraph:
         from .file_writer import (
             FileExtractionError,
             extract_file_blocks,
+            synthesize_missing_linked_assets,
             write_generated_files,
         )
         from .prompts import build_repair_messages
@@ -213,6 +214,47 @@ class LociAgentGraph:
         except (OllamaUnavailable, OllamaError) as exc:
             return {**state, "repair_attempts": attempts, "error": str(exc)}
         except FileExtractionError as exc:
+            fallback_files = synthesize_missing_linked_assets(state.get("test_output", ""))
+            if fallback_files:
+                try:
+                    summaries = write_generated_files(
+                        session_manager=self.session_manager,
+                        session_id=state["session_id"],
+                        generated_files=fallback_files,
+                    )
+                except FileExtractionError as write_exc:
+                    return {
+                        **state,
+                        "repair_attempts": attempts,
+                        "test_output": (
+                            f"{state.get('test_output', '')}\n\nRepair failed: {write_exc}"
+                        ),
+                    }
+
+                self._emit_log(
+                    "repair response had no file blocks; synthesized missing local assets",
+                )
+                self._emit_log(f"repaired {len(summaries)} file(s)")
+                for fallback_file, summary in zip(fallback_files, summaries, strict=True):
+                    self._emit_log(f"updated {summary.path} ({summary.size} bytes)")
+                    self.event_store.append(
+                        AgentEvent(
+                            type="code_output",
+                            path=summary.path,
+                            content=fallback_file.content,
+                        ),
+                    )
+
+                generated_files = sorted(
+                    set(state.get("generated_files", []))
+                    | {summary.path for summary in summaries},
+                )
+                return {
+                    **state,
+                    "repair_attempts": attempts,
+                    "generated_files": generated_files,
+                }
+
             return {
                 **state,
                 "repair_attempts": attempts,
