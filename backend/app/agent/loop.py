@@ -1,9 +1,10 @@
 from ..events import EventStore
 from ..models import AgentEvent
-from ..ollama_client import OllamaClient
+from ..ollama_client import OllamaClient, OllamaError, OllamaModelMissing
 from ..sessions import SessionManager
 from .graph import LociAgentGraph
-from .intent import get_direct_response
+from .intent import classify_intent, get_direct_response
+from .prompts import build_conversation_messages
 
 
 class AgentLoop:
@@ -19,13 +20,40 @@ class AgentLoop:
         self.ollama_client = ollama_client
 
     async def run(self, session_id: str, user_message: str) -> None:
+        intent = classify_intent(user_message)
         direct_response = get_direct_response(user_message)
-        if direct_response:
+        if intent == "direct" and direct_response:
             self.session_manager.add_message(session_id, "agent", direct_response)
             self.event_store.append(AgentEvent(type="status", value="done"))
             self.event_store.append(
                 AgentEvent(type="agent_message", message=direct_response),
             )
+            return
+
+        if intent == "chat":
+            self.event_store.append(AgentEvent(type="status", value="planning"))
+            self.event_store.append(
+                AgentEvent(type="log", message="routing request to local chat"),
+            )
+            try:
+                result = await self.ollama_client.chat(
+                    build_conversation_messages(user_message),
+                    temperature=0.4,
+                    top_p=0.9,
+                )
+            except OllamaModelMissing as exc:
+                message = f"{exc}. Run: ollama pull {self.ollama_client.settings.model}"
+                self._emit_error(message)
+                return
+            except OllamaError as exc:
+                self._emit_error(str(exc))
+                return
+
+            self.session_manager.add_message(session_id, "agent", result.content)
+            self.event_store.append(
+                AgentEvent(type="agent_message", message=result.content),
+            )
+            self.event_store.append(AgentEvent(type="status", value="done"))
             return
 
         graph = LociAgentGraph(
@@ -36,7 +64,8 @@ class AgentLoop:
         try:
             await graph.run({"session_id": session_id, "user_message": user_message})
         except Exception as exc:
-            self.event_store.append(AgentEvent(type="status", value="error"))
-            self.event_store.append(
-                AgentEvent(type="error", message=f"Agent graph failed: {exc}"),
-            )
+            self._emit_error(f"Agent graph failed: {exc}")
+
+    def _emit_error(self, message: str) -> None:
+        self.event_store.append(AgentEvent(type="status", value="error"))
+        self.event_store.append(AgentEvent(type="error", message=message))

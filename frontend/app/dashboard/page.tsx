@@ -174,6 +174,7 @@ export default function DashboardPage() {
   const messageId = useRef(1);
   const eventSourceRef = useRef<EventSource | null>(null);
   const seenAgentEventsRef = useRef(new Set<string>());
+  const seenEventIdsRef = useRef(new Set<string>());
   const [sessionId, setSessionId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -326,6 +327,12 @@ export default function DashboardPage() {
       eventSourceRef.current = source;
 
       source.onmessage = (event) => {
+        if (event.lastEventId) {
+          if (seenEventIdsRef.current.has(event.lastEventId)) {
+            return;
+          }
+          seenEventIdsRef.current.add(event.lastEventId);
+        }
         const data = JSON.parse(event.data) as AgentEvent;
         handleAgentEvent(data);
       };
