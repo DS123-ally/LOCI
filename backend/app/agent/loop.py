@@ -40,6 +40,7 @@ class AgentLoop:
                     build_conversation_messages(user_message),
                     temperature=0.4,
                     top_p=0.9,
+                    num_predict=1024,
                 )
             except OllamaModelMissing as exc:
                 message = f"{exc}. Run: ollama pull {self.ollama_client.settings.model}"

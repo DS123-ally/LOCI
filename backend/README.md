@@ -43,7 +43,6 @@ Install/pull the local model before running real tasks:
 
 ```bash
 ollama pull gemma4:e4b
-ollama pull gemma4:e2b
 ```
 
 Session workspaces are stored in `backend/sessions/` and are ignored by git.

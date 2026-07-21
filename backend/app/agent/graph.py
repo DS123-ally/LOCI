@@ -88,6 +88,7 @@ class LociAgentGraph:
                 build_planner_messages(state["user_message"]),
                 temperature=0.3,
                 top_p=0.9,
+                num_predict=768,
             )
         except OllamaUnavailable as exc:
             return {**state, "error": str(exc)}
@@ -119,6 +120,7 @@ class LociAgentGraph:
                 build_generator_messages(state["user_message"], state["plan"]),
                 temperature=0.3,
                 top_p=0.9,
+                num_predict=4096,
             )
             generated_files = extract_file_blocks(result.content)
             summaries = write_generated_files(
@@ -194,6 +196,7 @@ class LociAgentGraph:
                 ),
                 temperature=0.1,
                 top_p=0.9,
+                num_predict=4096,
             )
             repaired_files = extract_file_blocks(result.content)
             summaries = write_generated_files(

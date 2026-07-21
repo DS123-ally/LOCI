@@ -16,10 +16,14 @@ Install the local models once:
 
 ```powershell
 ollama pull gemma4:e4b
-ollama pull gemma4:e2b
 ```
 
-The E4B model is the default. The E2B model is the lower-resource fallback.
+E4B is the only configured model.
+
+Loci is tuned to keep E4B loaded for 30 minutes, use a 4096-token context, and
+allow up to 10 minutes for longer code generation. On GPUs with less VRAM than
+the model size, the first response can take several minutes because Ollama must
+offload part of the model to system memory.
 
 ## First-time setup
 
@@ -102,11 +106,15 @@ npm.cmd run build
 
 - `Ollama is not running`: run `ollama serve` and keep that terminal open.
 - `Model is not available`: run `ollama pull gemma4:e4b`.
+- E4B exceeds the generation timeout: keep Ollama running and retry once after
+  the model is warm. To allow more time, set
+  `$env:LOCI_OLLAMA_TIMEOUT_SECONDS="900"` before starting the backend.
 - `Python 3.14 is not compatible`: install Python 3.11, remove
   `backend\.venv`, recreate it with `py -3.11 -m venv .venv`, then reinstall
   `requirements.txt`.
-- E4B is too slow or runs out of memory: set `model` to `gemma4:e2b` in
-  `backend/app/config.py`, then restart the backend.
+- E4B runs out of memory: close GPU-heavy applications, restart Ollama, and
+  retry. You can also set `$env:LOCI_OLLAMA_NUM_CTX="3072"` before starting the
+  backend while continuing to use E4B.
 - PowerShell blocks `npm.ps1`: use `npm.cmd` instead of `npm`.
 - Port 3000 or 8000 is occupied: stop the existing process or choose another
   port and set `NEXT_PUBLIC_LOCI_BACKEND_URL` for the frontend.
