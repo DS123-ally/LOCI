@@ -32,6 +32,16 @@ class OllamaModelMissing(OllamaError):
     pass
 
 
+RESOURCE_ERROR_HINTS = (
+    "cuda",
+    "memory",
+    "out of memory",
+    "runner process",
+    "system memory",
+    "vram",
+)
+
+
 class OllamaClient:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -65,6 +75,12 @@ class OllamaClient:
             raise OllamaUnavailable(
                 "Ollama is not running on localhost:11434",
             ) from exc
+        except httpx.TimeoutException as exc:
+            raise OllamaError(
+                f"Ollama did not respond within 120 seconds for {selected_model}. "
+                f"The model may still be loading; retry or switch to "
+                f"{self.settings.fallback_model}.",
+            ) from exc
         except httpx.HTTPError as exc:
             raise OllamaError(f"Ollama request failed: {exc}") from exc
 
@@ -75,9 +91,21 @@ class OllamaClient:
             details = response.text.strip()
             if "not found" in details.lower() and "model" in details.lower():
                 raise OllamaModelMissing(f"Model is not available: {selected_model}")
-            raise OllamaError(details or f"Ollama returned HTTP {response.status_code}")
+            if any(hint in details.lower() for hint in RESOURCE_ERROR_HINTS):
+                raise OllamaError(
+                    f"Ollama could not run {selected_model} with available resources. "
+                    f"Try the fallback model {self.settings.fallback_model}. "
+                    f"Details: {details[:500]}",
+                )
+            raise OllamaError(
+                f"Ollama returned HTTP {response.status_code}: "
+                f"{details[:500] or 'No error details were provided.'}",
+            )
 
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise OllamaError("Ollama returned an invalid JSON response.") from exc
         content = (data.get("message") or {}).get("content", "").strip()
         if not content:
             raise OllamaError("Ollama returned an empty response.")

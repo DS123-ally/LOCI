@@ -5,7 +5,7 @@ import pytest
 
 from app.agent.command_runner import CommandBlocked, CommandRunner
 from app.agent.file_writer import FileExtractionError, extract_file_blocks
-from app.agent.intent import get_direct_response
+from app.agent.intent import classify_intent, get_direct_response
 from app.agent.tester import build_test_plan, run_tests
 from app.config import Settings
 
@@ -15,6 +15,21 @@ def test_greeting_is_answered_without_running_agent_graph() -> None:
 
     assert response is not None
     assert "local coding agent" in response
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Thanks!", "direct"),
+        ("What is FastAPI?", "chat"),
+        ("How does dependency injection work?", "chat"),
+        ("Build a Tic Tac Toe game", "task"),
+        ("Fix the failing Python test", "task"),
+        ("todo app", "task"),
+    ],
+)
+def test_intent_classification(message: str, expected: str) -> None:
+    assert classify_intent(message) == expected
 
 
 def test_file_blocks_are_extracted() -> None:

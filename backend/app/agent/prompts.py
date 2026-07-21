@@ -49,6 +49,10 @@ Rules:
 - make the smallest complete fix
 - do not add external services or cloud dependencies"""
 
+CHAT_PROMPT = """Answer the user's question clearly and concisely.
+Do not start a coding workflow or output file tags unless the user explicitly asks
+to create, change, test, or repair code. You may use Markdown for readability."""
+
 PLANNER_CHAT_PROMPT = ChatPromptTemplate.from_messages(
     [
         ("system", SYSTEM_PROMPT),
@@ -74,6 +78,13 @@ REPAIR_CHAT_PROMPT = ChatPromptTemplate.from_messages(
             "{repair_prompt}\n\nTask:\n{user_message}\n\nPlan:\n{plan}\n\n"
             "Generated output:\n{generated_output}\n\nFailing test output:\n{test_output}",
         ),
+    ],
+)
+
+CONVERSATION_CHAT_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        ("system", SYSTEM_PROMPT),
+        ("user", "{chat_prompt}\n\nQuestion:\n{user_message}"),
     ],
 )
 
@@ -107,6 +118,14 @@ def build_repair_messages(
         plan=plan,
         generated_output=generated_output,
         test_output=test_output,
+    )
+    return [_to_ollama_message(message) for message in rendered_messages]
+
+
+def build_conversation_messages(user_message: str) -> list[dict[str, str]]:
+    rendered_messages = CONVERSATION_CHAT_PROMPT.format_messages(
+        chat_prompt=CHAT_PROMPT,
+        user_message=user_message,
     )
     return [_to_ollama_message(message) for message in rendered_messages]
 
