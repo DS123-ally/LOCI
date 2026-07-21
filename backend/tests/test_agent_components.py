@@ -4,10 +4,25 @@ from pathlib import Path
 import pytest
 
 from app.agent.command_runner import CommandBlocked, CommandRunner
-from app.agent.file_writer import FileExtractionError, extract_file_blocks
+from app.agent.file_writer import (
+    FileExtractionError,
+    extract_file_blocks,
+    synthesize_missing_linked_assets,
+)
+from app.agent.graph import LociAgentGraph
 from app.agent.intent import classify_intent, get_direct_response
 from app.agent.tester import build_test_plan, run_tests
 from app.config import Settings
+from app.events import EventStore
+from app.ollama_client import OllamaChatResult
+
+
+class EmptyRepairClient:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    async def chat(self, *args, **kwargs) -> OllamaChatResult:
+        return OllamaChatResult(model="test", content="No file blocks this time.")
 
 
 def test_greeting_is_answered_without_running_agent_graph() -> None:
@@ -49,6 +64,56 @@ def test_malformed_model_output_is_rejected() -> None:
         extract_file_blocks("Here is your code without file tags")
 
 
+def test_missing_linked_assets_can_be_synthesized() -> None:
+    files = synthesize_missing_linked_assets(
+        "failed static checks: missing linked assets: script.js, style.css",
+    )
+
+    assert [(file.path, file.content) for file in files] == [
+        ("script.js", '"use strict";\n'),
+        ("style.css", "html, body { margin: 0; }\n"),
+    ]
+
+
+def test_repair_node_synthesizes_missing_assets_when_model_omits_file_blocks(
+    session_manager,
+    settings: Settings,
+) -> None:
+    session_id = session_manager.create()
+    session_manager.write_workspace_file(
+        session_id,
+        "index.html",
+        '<link rel="stylesheet" href="style.css"><script src="script.js"></script>',
+    )
+    graph = LociAgentGraph(
+        session_manager=session_manager,
+        event_store=EventStore(session_manager.events_path(session_id)),
+        ollama_client=EmptyRepairClient(settings),
+    )
+
+    state = asyncio.run(
+        graph._fixing_node(
+            {
+                "session_id": session_id,
+                "user_message": "Build a small web app",
+                "plan": "{}",
+                "generated_output": "",
+                "generated_files": ["index.html"],
+                "repair_attempts": 0,
+                "test_output": (
+                    "failed static checks: missing linked assets: script.js, style.css"
+                ),
+            },
+        ),
+    )
+
+    assert state["generated_files"] == ["index.html", "script.js", "style.css"]
+    assert session_manager.read_file(session_id, "script.js") == '"use strict";\n'
+    assert session_manager.read_file(session_id, "style.css") == (
+        "html, body { margin: 0; }\n"
+    )
+
+
 def test_dangerous_command_is_blocked(settings: Settings) -> None:
     runner = CommandRunner(settings)
 
@@ -75,3 +140,40 @@ def test_html_static_check_passes(tmp_path: Path, settings: Settings) -> None:
 
     assert result.passed is True
     assert "passed static checks" in result.summary
+
+
+def test_html_requires_linked_assets_in_same_generation(
+    tmp_path: Path,
+    settings: Settings,
+) -> None:
+    (tmp_path / "index.html").write_text('<link rel="stylesheet" href="style.css">')
+    (tmp_path / "style.css").write_text("body { color: black; }")
+    result = asyncio.run(
+        run_tests(
+            workspace=tmp_path,
+            generated_files=["index.html"],
+            command_runner=CommandRunner(settings),
+        ),
+    )
+
+    assert result.passed is False
+    assert "linked assets were not regenerated: style.css" in result.summary
+
+
+def test_html_rejects_external_preview_assets(
+    tmp_path: Path,
+    settings: Settings,
+) -> None:
+    (tmp_path / "index.html").write_text(
+        '<img src="https://example.com/preview.png" alt="Preview">',
+    )
+    result = asyncio.run(
+        run_tests(
+            workspace=tmp_path,
+            generated_files=["index.html"],
+            command_runner=CommandRunner(settings),
+        ),
+    )
+
+    assert result.passed is False
+    assert "external assets are not available offline" in result.summary

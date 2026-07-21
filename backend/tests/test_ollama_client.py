@@ -7,7 +7,7 @@ from app.config import Settings
 from app.ollama_client import OllamaClient, OllamaError
 
 
-def test_ollama_timeout_has_actionable_fallback(
+def test_ollama_timeout_has_actionable_retry(
     monkeypatch: pytest.MonkeyPatch,
     settings: Settings,
 ) -> None:
@@ -19,8 +19,8 @@ def test_ollama_timeout_has_actionable_fallback(
     with pytest.raises(OllamaError) as error:
         asyncio.run(OllamaClient(settings).chat([{"role": "user", "content": "Hi"}]))
 
-    assert "120 seconds" in str(error.value)
-    assert settings.fallback_model in str(error.value)
+    assert "600 seconds" in str(error.value)
+    assert settings.model in str(error.value)
 
 
 def test_ollama_invalid_json_is_clear(
@@ -34,3 +34,36 @@ def test_ollama_invalid_json_is_clear(
 
     with pytest.raises(OllamaError, match="invalid JSON"):
         asyncio.run(OllamaClient(settings).chat([{"role": "user", "content": "Hi"}]))
+
+
+def test_ollama_request_uses_e4b_performance_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+) -> None:
+    captured_payload: dict[str, object] = {}
+
+    async def capture_request(*args: object, **kwargs: object) -> httpx.Response:
+        captured_payload.update(kwargs["json"])  # type: ignore[arg-type]
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": "Ready"}},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", capture_request)
+    result = asyncio.run(
+        OllamaClient(settings).chat(
+            [{"role": "user", "content": "Hi"}],
+            num_predict=768,
+        ),
+    )
+
+    assert result.content == "Ready"
+    assert captured_payload["model"] == "gemma4:e4b"
+    assert captured_payload["think"] is False
+    assert captured_payload["keep_alive"] == "30m"
+    assert captured_payload["options"] == {
+        "temperature": 0.3,
+        "top_p": 0.9,
+        "num_ctx": 4096,
+        "num_predict": 768,
+    }

@@ -53,20 +53,27 @@ class OllamaClient:
         model: str | None = None,
         temperature: float = 0.3,
         top_p: float = 0.9,
+        num_predict: int = 4096,
     ) -> OllamaChatResult:
         selected_model = model or self.settings.model
         payload = {
             "model": selected_model,
             "stream": False,
+            "think": self.settings.ollama_think,
+            "keep_alive": self.settings.ollama_keep_alive,
             "messages": messages,
             "options": {
                 "temperature": temperature,
                 "top_p": top_p,
+                "num_ctx": self.settings.ollama_num_ctx,
+                "num_predict": num_predict,
             },
         }
 
         try:
-            async with httpx.AsyncClient(timeout=120) as client:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(self.settings.ollama_timeout_seconds, connect=10),
+            ) as client:
                 response = await client.post(
                     f"{self.settings.ollama_url}/api/chat",
                     json=payload,
@@ -76,10 +83,11 @@ class OllamaClient:
                 "Ollama is not running on localhost:11434",
             ) from exc
         except httpx.TimeoutException as exc:
+            timeout_seconds = int(self.settings.ollama_timeout_seconds)
             raise OllamaError(
-                f"Ollama did not respond within 120 seconds for {selected_model}. "
-                f"The model may still be loading; retry or switch to "
-                f"{self.settings.fallback_model}.",
+                f"Ollama did not respond within {timeout_seconds} seconds for "
+                f"{selected_model}. The model may still be loading or generating. "
+                "Keep Ollama running and retry the task.",
             ) from exc
         except httpx.HTTPError as exc:
             raise OllamaError(f"Ollama request failed: {exc}") from exc
@@ -94,7 +102,8 @@ class OllamaClient:
             if any(hint in details.lower() for hint in RESOURCE_ERROR_HINTS):
                 raise OllamaError(
                     f"Ollama could not run {selected_model} with available resources. "
-                    f"Try the fallback model {self.settings.fallback_model}. "
+                    "Close GPU-heavy applications or reduce LOCI_OLLAMA_NUM_CTX, "
+                    "then restart Ollama and retry. "
                     f"Details: {details[:500]}",
                 )
             raise OllamaError(

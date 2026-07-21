@@ -32,6 +32,9 @@ Rules:
 - no markdown fences
 - no commentary outside file blocks
 - include every file needed to run the result
+- when HTML links a local stylesheet, script, or image, output that file in the
+  same response even if a file with that name already exists
+- do not use external URLs, CDNs, remote fonts, or remote placeholder images
 - prefer simple local code and minimal dependencies
 - never write outside the requested app/project files"""
 
@@ -47,6 +50,8 @@ Rules:
 - no commentary outside file blocks
 - preserve working files unless a change is required
 - make the smallest complete fix
+- if checks report missing linked assets, output each missing asset as a
+  <file path="..."> block even if the file only needs minimal valid content
 - do not add external services or cloud dependencies"""
 
 CHAT_PROMPT = """Answer the user's question clearly and concisely.

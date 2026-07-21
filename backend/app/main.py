@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from fastapi import BackgroundTasks, FastAPI, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
@@ -13,6 +15,16 @@ from .models import (
 )
 from .ollama_client import OllamaClient
 from .sessions import SessionManager, seed_session_events
+
+
+PREVIEW_MEDIA_TYPES = {
+    ".css": "text/css",
+    ".js": "application/javascript",
+    ".mjs": "application/javascript",
+    ".json": "application/json",
+    ".svg": "image/svg+xml",
+    ".txt": "text/plain",
+}
 
 settings = get_settings()
 session_manager = SessionManager(settings)
@@ -77,7 +89,11 @@ def preview_file(session_id: str, file_path: str) -> Response:
     content = session_manager.read_file(session_id, file_path)
     if file_path.lower().endswith((".html", ".htm")):
         return HTMLResponse(content)
-    return PlainTextResponse(content)
+    suffix = Path(file_path).suffix.lower()
+    return Response(
+        content=content,
+        media_type=PREVIEW_MEDIA_TYPES.get(suffix, "text/plain"),
+    )
 
 
 async def run_agent(session_id: str, message: str) -> None:
