@@ -1,0 +1,114 @@
+# Loci
+
+Loci is a local-first coding agent powered by Gemma through Ollama. A Next.js
+dashboard sends tasks to a FastAPI backend, while a LangGraph workflow plans,
+generates files, tests them, and attempts repairs inside isolated session
+workspaces.
+
+## Prerequisites
+
+- Python 3.11
+- Node.js 20 or newer
+- npm
+- Ollama
+
+Install the local models once:
+
+```powershell
+ollama pull gemma4:e4b
+ollama pull gemma4:e2b
+```
+
+The E4B model is the default. The E2B model is the lower-resource fallback.
+
+## First-time setup
+
+Backend:
+
+```powershell
+cd C:\LOCI-AI\LOCI\backend
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Frontend:
+
+```powershell
+cd C:\LOCI-AI\LOCI\frontend
+npm install
+```
+
+## Run Loci
+
+Open three VS Code terminals.
+
+Terminal 1:
+
+```powershell
+ollama serve
+```
+
+Terminal 2:
+
+```powershell
+cd C:\LOCI-AI\LOCI\backend
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload --port 8000
+```
+
+Terminal 3:
+
+```powershell
+cd C:\LOCI-AI\LOCI\frontend
+npm.cmd run dev
+```
+
+Open http://localhost:3000/dashboard. The backend health endpoint is available
+at http://localhost:8000/health.
+
+## Demo prompts
+
+Start with:
+
+```text
+Build a polished Tic Tac Toe game using HTML, CSS, and JavaScript. Include a reset button, win detection, a turn indicator, and responsive mobile layout.
+```
+
+Then try a follow-up:
+
+```text
+Change the game to use player names and add a score counter.
+```
+
+Generated HTML can be previewed inside the artifact panel or opened in a new
+browser tab. Generated code is also shown as fenced code blocks in the chat.
+
+## Verification
+
+```powershell
+cd C:\LOCI-AI\LOCI\backend
+.\.venv\Scripts\Activate.ps1
+pytest
+```
+
+```powershell
+cd C:\LOCI-AI\LOCI\frontend
+npm.cmd run lint
+npm.cmd run build
+```
+
+## Troubleshooting
+
+- `Ollama is not running`: run `ollama serve` and keep that terminal open.
+- `Model is not available`: run `ollama pull gemma4:e4b`.
+- `Python 3.14 is not compatible`: install Python 3.11, remove
+  `backend\.venv`, recreate it with `py -3.11 -m venv .venv`, then reinstall
+  `requirements.txt`.
+- E4B is too slow or runs out of memory: set `model` to `gemma4:e2b` in
+  `backend/app/config.py`, then restart the backend.
+- PowerShell blocks `npm.ps1`: use `npm.cmd` instead of `npm`.
+- Port 3000 or 8000 is occupied: stop the existing process or choose another
+  port and set `NEXT_PUBLIC_LOCI_BACKEND_URL` for the frontend.
+
+Session data is stored under `backend/sessions/` and is excluded from Git.
