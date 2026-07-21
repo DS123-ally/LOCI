@@ -75,3 +75,40 @@ def test_html_static_check_passes(tmp_path: Path, settings: Settings) -> None:
 
     assert result.passed is True
     assert "passed static checks" in result.summary
+
+
+def test_html_requires_linked_assets_in_same_generation(
+    tmp_path: Path,
+    settings: Settings,
+) -> None:
+    (tmp_path / "index.html").write_text('<link rel="stylesheet" href="style.css">')
+    (tmp_path / "style.css").write_text("body { color: black; }")
+    result = asyncio.run(
+        run_tests(
+            workspace=tmp_path,
+            generated_files=["index.html"],
+            command_runner=CommandRunner(settings),
+        ),
+    )
+
+    assert result.passed is False
+    assert "linked assets were not regenerated: style.css" in result.summary
+
+
+def test_html_rejects_external_preview_assets(
+    tmp_path: Path,
+    settings: Settings,
+) -> None:
+    (tmp_path / "index.html").write_text(
+        '<img src="https://example.com/preview.png" alt="Preview">',
+    )
+    result = asyncio.run(
+        run_tests(
+            workspace=tmp_path,
+            generated_files=["index.html"],
+            command_runner=CommandRunner(settings),
+        ),
+    )
+
+    assert result.passed is False
+    assert "external assets are not available offline" in result.summary

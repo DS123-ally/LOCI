@@ -1,6 +1,8 @@
 import json
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from .command_runner import CommandBlocked, CommandResult, CommandRunner
 
@@ -99,6 +101,37 @@ def _run_static_checks(workspace: Path, generated_files: list[str], checks: list
         if empty_html_files:
             return f"failed static checks: empty html files: {', '.join(empty_html_files)}"
 
+        generated_set = {Path(path).as_posix() for path in generated_files}
+        for html_file in html_files:
+            html_path = workspace / html_file
+            parser = LocalAssetParser()
+            parser.feed(html_path.read_text(encoding="utf-8"))
+            if parser.external_assets:
+                return (
+                    "failed static checks: external assets are not available offline: "
+                    + ", ".join(sorted(parser.external_assets))
+                )
+
+            missing_from_generation: list[str] = []
+            missing_from_workspace: list[str] = []
+            for asset in parser.local_assets:
+                resolved_asset = (Path(html_file).parent / asset).as_posix()
+                if resolved_asset not in generated_set:
+                    missing_from_generation.append(resolved_asset)
+                if not (workspace / resolved_asset).is_file():
+                    missing_from_workspace.append(resolved_asset)
+
+            if missing_from_workspace:
+                return (
+                    "failed static checks: missing linked assets: "
+                    + ", ".join(sorted(set(missing_from_workspace)))
+                )
+            if missing_from_generation:
+                return (
+                    "failed static checks: linked assets were not regenerated: "
+                    + ", ".join(sorted(set(missing_from_generation)))
+                )
+
     return f"passed static checks: {', '.join(checks)}"
 
 
@@ -117,3 +150,41 @@ def _quote_arg(value: str) -> str:
     if not value or any(character.isspace() for character in value):
         return '"' + value.replace('"', '\\"') + '"'
     return value
+
+
+class LocalAssetParser(HTMLParser):
+    ASSET_ATTRIBUTES = {
+        "img": "src",
+        "link": "href",
+        "script": "src",
+        "source": "src",
+        "video": "poster",
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.local_assets: set[str] = set()
+        self.external_assets: set[str] = set()
+
+    def handle_starttag(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str | None]],
+    ) -> None:
+        asset_attribute = self.ASSET_ATTRIBUTES.get(tag.lower())
+        if not asset_attribute:
+            return
+
+        attribute_map = dict(attrs)
+        value = (attribute_map.get(asset_attribute) or "").strip()
+        if not value or value.startswith(("#", "data:")):
+            return
+
+        parsed = urlsplit(value)
+        if parsed.scheme or parsed.netloc or value.startswith("//"):
+            self.external_assets.add(value)
+            return
+
+        clean_path = unquote(parsed.path).lstrip("/")
+        if clean_path:
+            self.local_assets.add(clean_path)
