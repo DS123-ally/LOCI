@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 type AgentStatus =
   | "idle"
@@ -101,34 +103,71 @@ function buildCodeMessage(path: string, content: string) {
   return `Generated \`${path}\`\n\n\`\`\`${extensionToLanguage(path)}\n${content}\n\`\`\``;
 }
 
-function renderMarkdown(content: string) {
-  const parts = content.split(/```([\w-]*)\n([\s\S]*?)```/g);
+function MarkdownMessage({ content }: { content: string }) {
+  return (
+    <ReactMarkdown
+      components={{
+        a: ({ children, ...props }) => (
+          <a
+            {...props}
+            className="underline decoration-2 underline-offset-2"
+            rel="noreferrer"
+            target="_blank"
+          >
+            {children}
+          </a>
+        ),
+        blockquote: ({ children }) => (
+          <blockquote className="my-3 border-l-4 border-yellow-300 pl-3">
+            {children}
+          </blockquote>
+        ),
+        code: ({ className, children, ...props }) => {
+          const language = /language-([\w-]+)/.exec(className ?? "")?.[1];
+          if (!className) {
+            return (
+              <code {...props} className="border border-current px-1 py-0.5">
+                {children}
+              </code>
+            );
+          }
 
-  return parts.map((part, index) => {
-    if (index % 3 === 1) {
-      return null;
-    }
-
-    if (index % 3 === 2) {
-      const language = parts[index - 1] || "text";
-      return (
-        <div className="my-3 border-2 border-black bg-black text-yellow-300" key={index}>
-          <div className="border-b-2 border-black bg-yellow-300 px-2 py-1 text-[10px] font-black uppercase text-black">
-            {language}
+          return (
+            <div className="my-3 border-2 border-black bg-black text-yellow-300">
+              <div className="border-b-2 border-black bg-yellow-300 px-2 py-1 text-[10px] font-black uppercase text-black">
+                {language ?? "text"}
+              </div>
+              <code
+                {...props}
+                className="block max-h-72 overflow-auto whitespace-pre p-3 text-xs font-normal leading-5"
+              >
+                {children}
+              </code>
+            </div>
+          );
+        },
+        h1: ({ children }) => <h1 className="mb-2 text-lg font-black">{children}</h1>,
+        h2: ({ children }) => <h2 className="mb-2 text-base font-black">{children}</h2>,
+        h3: ({ children }) => <h3 className="mb-2 text-sm font-black">{children}</h3>,
+        ol: ({ children }) => <ol className="my-2 list-decimal space-y-1 pl-5">{children}</ol>,
+        p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
+        pre: ({ children }) => <>{children}</>,
+        table: ({ children }) => (
+          <div className="my-3 overflow-auto border-2 border-black">
+            <table className="w-full border-collapse text-left">{children}</table>
           </div>
-          <pre className="max-h-72 overflow-auto whitespace-pre-wrap p-3 text-xs leading-5">
-            {part}
-          </pre>
-        </div>
-      );
-    }
-
-    return (
-      <span className="whitespace-pre-wrap" key={index}>
-        {part}
-      </span>
-    );
-  });
+        ),
+        td: ({ children }) => <td className="border border-black p-2">{children}</td>,
+        th: ({ children }) => (
+          <th className="border border-black bg-yellow-300 p-2 text-black">{children}</th>
+        ),
+        ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-5">{children}</ul>,
+      }}
+      remarkPlugins={[remarkGfm]}
+    >
+      {content}
+    </ReactMarkdown>
+  );
 }
 
 export default function DashboardPage() {
@@ -150,8 +189,9 @@ export default function DashboardPage() {
     [artifacts, selectedPath],
   );
   const isRunning = ["planning", "generating", "testing", "fixing"].includes(status);
+  const canPreview = activeArtifact?.path.toLowerCase().endsWith(".html") ?? false;
   const previewUrl =
-    sessionId && activeArtifact?.path.toLowerCase().endsWith(".html")
+    sessionId && canPreview && activeArtifact
       ? `${backendUrl}/api/sessions/${sessionId}/preview/${encodeFilePath(
           activeArtifact.path,
         )}`
@@ -162,6 +202,11 @@ export default function DashboardPage() {
           activeArtifact.path,
         )}`
       : "";
+
+  function selectArtifact(path: string) {
+    setSelectedPath(path);
+    setArtifactMode(path.toLowerCase().endsWith(".html") ? "preview" : "code");
+  }
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
     if (event.type === "status" && event.value) {
@@ -431,7 +476,7 @@ export default function DashboardPage() {
                   }
                   key={message.id}
                 >
-                  {renderMarkdown(message.content)}
+                  <MarkdownMessage content={message.content} />
                 </div>
               ))
             )}
@@ -526,7 +571,7 @@ export default function DashboardPage() {
                         : "border-2 border-black bg-white px-2 py-1 text-xs font-black uppercase hover:bg-yellow-300"
                     }
                     key={artifact.path}
-                    onClick={() => setSelectedPath(artifact.path)}
+                    onClick={() => selectArtifact(artifact.path)}
                     type="button"
                   >
                     {artifact.path}
@@ -534,27 +579,35 @@ export default function DashboardPage() {
                 ))
               )}
             </div>
-            <div className="mt-3 grid grid-cols-2 border-2 border-black text-xs font-black uppercase">
+            <div
+              aria-label="Artifact view"
+              className="mt-3 grid grid-cols-2 border-2 border-black text-xs font-black uppercase"
+              role="tablist"
+            >
               <button
+                aria-selected={canPreview && artifactMode === "preview"}
                 className={
-                  artifactMode === "preview"
+                  canPreview && artifactMode === "preview"
                     ? "bg-yellow-300 px-2 py-2"
                     : "bg-white px-2 py-2 hover:bg-yellow-300"
                 }
-                disabled={!activeArtifact}
+                disabled={!canPreview}
                 onClick={() => setArtifactMode("preview")}
+                role="tab"
                 type="button"
               >
                 Preview
               </button>
               <button
+                aria-selected={Boolean(activeArtifact) && artifactMode === "code"}
                 className={
-                  artifactMode === "code"
+                  activeArtifact && artifactMode === "code"
                     ? "border-l-2 border-black bg-yellow-300 px-2 py-2"
                     : "border-l-2 border-black bg-white px-2 py-2 hover:bg-yellow-300"
                 }
                 disabled={!activeArtifact}
                 onClick={() => setArtifactMode("code")}
+                role="tab"
                 type="button"
               >
                 Code
@@ -564,6 +617,7 @@ export default function DashboardPage() {
               {artifactMode === "preview" && previewUrl ? (
                 <iframe
                   className="h-full min-h-[320px] w-full bg-white"
+                  key={previewUrl}
                   sandbox="allow-scripts allow-forms"
                   src={previewUrl}
                   title={`Preview ${activeArtifact?.path}`}
