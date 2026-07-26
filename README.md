@@ -71,7 +71,7 @@ npm.cmd run dev
 Open http://localhost:3000/dashboard. The backend health endpoint is available
 at http://localhost:8000/health.
 
-## Demo prompts
+## Demo prompt
 
 Start with:
 
