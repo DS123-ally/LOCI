@@ -81,7 +81,7 @@ class LociAgentGraph:
 
     async def _planning_node(self, state: AgentState) -> AgentState:
         self._emit_status("planning")
-        self._emit_log("requesting local execution plan from Ollama")
+        self._emit_log("requesting local execution plan from Ollama", phase="planning")
 
         try:
             result = await self.ollama_client.chat(
@@ -101,7 +101,7 @@ class LociAgentGraph:
             return {**state, "error": str(exc)}
 
         self.session_manager.add_message(state["session_id"], "agent", result.content)
-        self._emit_log(f"model: {result.model}")
+        self._emit_log(f"model: {result.model}", phase="planning")
         return {**state, "plan": result.content, "repair_attempts": 0}
 
     async def _generating_node(self, state: AgentState) -> AgentState:
@@ -113,7 +113,7 @@ class LociAgentGraph:
         from .prompts import build_generator_messages
 
         self._emit_status("generating")
-        self._emit_log("requesting complete file output from Ollama")
+        self._emit_log("requesting complete file output from Ollama", phase="generating")
 
         try:
             result = await self.ollama_client.chat(
@@ -139,9 +139,12 @@ class LociAgentGraph:
             return {**state, "error": str(exc)}
 
         self.session_manager.add_message(state["session_id"], "agent", result.content)
-        self._emit_log(f"wrote {len(summaries)} file(s)")
+        self._emit_log(f"wrote {len(summaries)} file(s)", phase="generating")
         for generated_file, summary in zip(generated_files, summaries, strict=True):
-            self._emit_log(f"wrote {summary.path} ({summary.size} bytes)")
+            self._emit_log(
+                f"wrote {summary.path} ({summary.size} bytes)",
+                phase="generating",
+            )
             self.event_store.append(
                 AgentEvent(
                     type="code_output",
@@ -160,7 +163,7 @@ class LociAgentGraph:
         from .tester import run_tests
 
         self._emit_status("testing")
-        self._emit_log("running generated file checks")
+        self._emit_log("running generated file checks", phase="testing")
         workspace = self.session_manager.workspace_dir(state["session_id"])
         try:
             result = await run_tests(
@@ -171,7 +174,7 @@ class LociAgentGraph:
         except Exception as exc:
             return {**state, "error": f"Test phase failed: {exc}"}
 
-        self._emit_log(result.summary)
+        self._emit_log(result.summary, phase="testing", passed=result.passed)
         return {**state, "test_passed": result.passed, "test_output": result.summary}
 
     async def _fixing_node(self, state: AgentState) -> AgentState:
@@ -185,7 +188,7 @@ class LociAgentGraph:
 
         attempts = state.get("repair_attempts", 0) + 1
         self._emit_status("fixing")
-        self._emit_log(f"repair attempt {attempts} of 3")
+        self._emit_log(f"repair attempt {attempts} of 3", phase="fixing", attempt=attempts)
 
         try:
             result = await self.ollama_client.chat(
@@ -233,10 +236,20 @@ class LociAgentGraph:
 
                 self._emit_log(
                     "repair response had no file blocks; synthesized missing local assets",
+                    phase="fixing",
+                    attempt=attempts,
                 )
-                self._emit_log(f"repaired {len(summaries)} file(s)")
+                self._emit_log(
+                    f"repaired {len(summaries)} file(s)",
+                    phase="fixing",
+                    attempt=attempts,
+                )
                 for fallback_file, summary in zip(fallback_files, summaries, strict=True):
-                    self._emit_log(f"updated {summary.path} ({summary.size} bytes)")
+                    self._emit_log(
+                        f"updated {summary.path} ({summary.size} bytes)",
+                        phase="fixing",
+                        attempt=attempts,
+                    )
                     self.event_store.append(
                         AgentEvent(
                             type="code_output",
@@ -262,9 +275,13 @@ class LociAgentGraph:
             }
 
         self.session_manager.add_message(state["session_id"], "agent", result.content)
-        self._emit_log(f"repaired {len(summaries)} file(s)")
+        self._emit_log(f"repaired {len(summaries)} file(s)", phase="fixing", attempt=attempts)
         for repaired_file, summary in zip(repaired_files, summaries, strict=True):
-            self._emit_log(f"updated {summary.path} ({summary.size} bytes)")
+            self._emit_log(
+                f"updated {summary.path} ({summary.size} bytes)",
+                phase="fixing",
+                attempt=attempts,
+            )
             self.event_store.append(
                 AgentEvent(
                     type="code_output",
@@ -345,10 +362,25 @@ class LociAgentGraph:
         return "testing"
 
     def _emit_status(self, value: str) -> None:
-        self.event_store.append(AgentEvent(type="status", value=value))
+        self.event_store.append(AgentEvent(type="status", value=value, phase=value))
 
-    def _emit_log(self, message: str) -> None:
-        self.event_store.append(AgentEvent(type="log", message=message))
+    def _emit_log(
+        self,
+        message: str,
+        *,
+        phase: str | None = None,
+        attempt: int | None = None,
+        passed: bool | None = None,
+    ) -> None:
+        self.event_store.append(
+            AgentEvent(
+                type="log",
+                message=message,
+                phase=phase,
+                attempt=attempt,
+                passed=passed,
+            ),
+        )
 
     def _emit_agent_message(self, message: str) -> None:
         self.event_store.append(AgentEvent(type="agent_message", message=message))
