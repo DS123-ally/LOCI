@@ -1,3 +1,4 @@
+import ast
 import json
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -35,8 +36,7 @@ def build_test_plan(workspace: Path, generated_files: list[str]) -> TestPlan:
         for path in js_files:
             commands.append(f"node --check {_quote_arg(path)}")
     if py_files:
-        joined = " ".join(_quote_arg(path) for path in py_files)
-        commands.append(f"python -m py_compile {joined}")
+        checks.append("python syntax and entrypoint guard check")
     if "package.json" in files:
         package_json = workspace / "package.json"
         build_script = _package_has_script(package_json, "build")
@@ -145,6 +145,38 @@ def _run_static_checks(workspace: Path, generated_files: list[str], checks: list
                     "design content: "
                     + ", ".join(sorted(set(thin_stylesheets)))
                 )
+
+    if "python syntax and entrypoint guard check" in checks:
+        syntax_errors: list[str] = []
+        broken_entrypoint_files: list[str] = []
+        for path in generated_files:
+            if not path.endswith(".py"):
+                continue
+            try:
+                content = (workspace / path).read_text(encoding="utf-8")
+            except OSError:
+                continue
+            try:
+                ast.parse(content, filename=path)
+            except SyntaxError as exc:
+                syntax_errors.append(
+                    f"{path}: line {exc.lineno or '?'}: {exc.msg}",
+                )
+                continue
+            normalized = content.replace('"', "'").replace(" ", "")
+            if "__name__=='_main_'" in normalized or "__name__==_main_" in normalized:
+                broken_entrypoint_files.append(path)
+
+        if syntax_errors:
+            return "failed static checks: Python syntax errors: " + "; ".join(
+                syntax_errors,
+            )
+        if broken_entrypoint_files:
+            return (
+                "failed static checks: Python entrypoint guard should use "
+                "__name__ == '__main__' in: "
+                + ", ".join(broken_entrypoint_files)
+            )
 
     return f"passed static checks: {', '.join(checks)}"
 

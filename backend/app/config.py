@@ -8,7 +8,14 @@ from pydantic import BaseModel
 class Settings(BaseModel):
     app_name: str = "Loci"
     ollama_url: str = "http://localhost:11434"
-    model: str = "gemma4:e4b"
+    model: str = os.getenv("LOCI_MODEL", "gemma4:e4b")
+    fast_model: str | None = os.getenv("LOCI_FAST_MODEL") or None
+    planner_model: str | None = os.getenv("LOCI_PLANNER_MODEL") or None
+    generator_model: str | None = os.getenv("LOCI_GENERATOR_MODEL") or None
+    repair_model: str | None = os.getenv("LOCI_REPAIR_MODEL") or None
+    planner_num_predict: int = int(os.getenv("LOCI_PLANNER_NUM_PREDICT", "512"))
+    generator_num_predict: int = int(os.getenv("LOCI_GENERATOR_NUM_PREDICT", "4096"))
+    repair_num_predict: int = int(os.getenv("LOCI_REPAIR_NUM_PREDICT", "2048"))
     ollama_timeout_seconds: float = float(
         os.getenv("LOCI_OLLAMA_TIMEOUT_SECONDS", "600"),
     )
@@ -35,6 +42,18 @@ class Settings(BaseModel):
     @property
     def sessions_root(self) -> Path:
         return self.backend_root / "sessions"
+
+    @property
+    def planning_model(self) -> str:
+        return self.planner_model or self.fast_model or self.model
+
+    @property
+    def generation_model(self) -> str:
+        return self.generator_model or self.model
+
+    @property
+    def fixing_model(self) -> str:
+        return self.repair_model or self.fast_model or self.model
 
 
 @lru_cache

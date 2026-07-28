@@ -16,14 +16,29 @@ Install the local models once:
 
 ```powershell
 ollama pull gemma4:e4b
+ollama pull qwen2.5-coder:1.5b
 ```
 
-E4B is the only configured model.
+By default, Loci uses `gemma4:e4b` for every phase. For faster bug-fixing loops,
+set a smaller coding model for planning and repair while keeping E4B for full
+file generation:
 
-Loci is tuned to keep E4B loaded for 30 minutes, use a 4096-token context, and
-allow up to 10 minutes for longer code generation. On GPUs with less VRAM than
-the model size, the first response can take several minutes because Ollama must
-offload part of the model to system memory.
+```powershell
+$env:LOCI_FAST_MODEL="qwen2.5-coder:1.5b"
+```
+
+You can also tune each phase separately:
+
+```powershell
+$env:LOCI_PLANNER_MODEL="qwen2.5-coder:1.5b"
+$env:LOCI_GENERATOR_MODEL="gemma4:e4b"
+$env:LOCI_REPAIR_MODEL="qwen2.5-coder:1.5b"
+```
+
+Loci is tuned to keep Ollama models loaded for 30 minutes, use a 4096-token
+context, and allow up to 10 minutes for longer code generation. On GPUs with
+less VRAM than the selected model size, the first response can take several
+minutes because Ollama must offload part of the model to system memory.
 
 ## First-time setup
 
@@ -105,7 +120,8 @@ npm.cmd run build
 ## Troubleshooting
 
 - `Ollama is not running`: run `ollama serve` and keep that terminal open.
-- `Model is not available`: run `ollama pull gemma4:e4b`.
+- `Model is not available`: run `ollama pull gemma4:e4b`. If you enabled a fast
+  phase model, also run `ollama pull qwen2.5-coder:1.5b`.
 - E4B exceeds the generation timeout: keep Ollama running and retry once after
   the model is warm. To allow more time, set
   `$env:LOCI_OLLAMA_TIMEOUT_SECONDS="900"` before starting the backend.
