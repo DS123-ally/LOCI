@@ -4,30 +4,35 @@ function RobotIllustration() {
   return (
     <div className="relative flex aspect-square w-full max-w-[420px] items-center justify-center">
       <div className="absolute inset-8 rounded-full border-2 border-black bg-[#f5f2eb]" />
-      <div className="absolute right-8 top-8 h-12 w-12 rotate-12 border-2 border-black bg-yellow-300" />
-      <div className="absolute bottom-14 left-8 h-10 w-10 border-2 border-black bg-yellow-300" />
+      <div className="absolute right-8 top-8 h-12 w-12 rotate-12 border-2 border-black bg-red-500" />
+      <div className="absolute bottom-14 left-8 h-10 w-10 border-2 border-black bg-green-500" />
+      <div className="absolute left-12 top-16 h-8 w-8 -rotate-12 border-2 border-black bg-blue-500" />
 
       <div className="relative grid justify-items-center">
         <div className="h-8 w-4 border-2 border-black bg-black" />
         <div className="grid w-32 gap-2 border-2 border-black bg-white p-3">
           <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
-            <div className="h-6 w-6 border-2 border-black bg-yellow-300" />
-            <div className="h-6 w-6 border-2 border-black bg-white" />
+            <div className="h-6 w-6 border-2 border-black bg-blue-500" />
+            <div className="h-6 w-6 border-2 border-black bg-green-500" />
             <div className="h-8 w-2 border-2 border-black bg-black" />
           </div>
-          <div className="h-3 border-2 border-black bg-yellow-300" />
+          <div className="h-3 border-2 border-black bg-red-500" />
           <div className="h-3 border-2 border-black bg-black" />
         </div>
         <div className="grid w-44 grid-cols-[28px_1fr_28px] items-center">
-          <div className="h-14 border-2 border-black bg-yellow-300" />
+          <div className="h-14 border-2 border-black bg-red-500" />
           <div className="border-2 border-black bg-white p-3">
-            <div className="h-12 border-2 border-black bg-black" />
+            <div className="grid h-12 grid-cols-3 border-2 border-black">
+              <div className="bg-red-500" />
+              <div className="border-x-2 border-black bg-blue-500" />
+              <div className="bg-green-500" />
+            </div>
           </div>
-          <div className="h-14 border-2 border-black bg-yellow-300" />
+          <div className="h-14 border-2 border-black bg-blue-500" />
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div className="h-16 w-7 border-2 border-black bg-black" />
-          <div className="h-16 w-7 border-2 border-black bg-yellow-300" />
+          <div className="h-16 w-7 border-2 border-black bg-green-500" />
         </div>
       </div>
     </div>
@@ -45,12 +50,20 @@ export default function LandingPage() {
           <span>LOCI</span>
         </Link>
 
-        <Link
-          className="border-2 border-black bg-white px-5 py-2 text-sm font-black uppercase"
-          href="/dashboard"
-        >
-          Login
-        </Link>
+        <div className="flex items-center gap-3">
+          <Link
+            className="border-2 border-black bg-white px-5 py-2 text-sm font-black uppercase"
+            href="/dashboard"
+          >
+            Login
+          </Link>
+          <Link
+            className="border-2 border-black bg-yellow-300 px-5 py-2 text-sm font-black uppercase"
+            href="/dashboard?auth=signup"
+          >
+            Sign Up
+          </Link>
+        </div>
       </nav>
 
       <section className="flex min-h-[calc(100vh-66px)] items-center border-b-2 border-black bg-[#f5f2eb] px-6 py-12">
@@ -84,6 +97,12 @@ export default function LandingPage() {
                 href="/dashboard"
               >
                 Login
+              </Link>
+              <Link
+                className="border-2 border-black bg-yellow-300 px-6 py-4 text-center text-sm font-black uppercase"
+                href="/dashboard?auth=signup"
+              >
+                Sign Up
               </Link>
             </div>
           </div>

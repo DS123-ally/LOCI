@@ -256,6 +256,14 @@ export default function DashboardPage() {
   const [artifactMode, setArtifactMode] = useState<ArtifactMode>("preview");
   const [status, setStatus] = useState<AgentStatus>("idle");
   const [model] = useState("gemma4:e4b");
+  const [authChecked, setAuthChecked] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authUser, setAuthUser] = useState("");
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [loginUsername, setLoginUsername] = useState("admin");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [signupPasswordConfirm, setSignupPasswordConfirm] = useState("");
+  const [loginError, setLoginError] = useState("");
   const [isLoadingSession, setIsLoadingSession] = useState(true);
 
   const activeArtifact = useMemo(
@@ -291,7 +299,9 @@ export default function DashboardPage() {
   }
 
   const refreshSessions = useCallback(async () => {
-    const response = await fetch(`${backendUrl}/api/sessions`);
+    const response = await fetch(`${backendUrl}/api/sessions`, {
+      credentials: "include",
+    });
     const data = (await response.json()) as { sessions?: SessionSummary[]; detail?: string };
     if (!response.ok) {
       throw new Error(data.detail ?? "Could not list sessions.");
@@ -387,7 +397,9 @@ export default function DashboardPage() {
   const connectEvents = useCallback(
     (nextSessionId: string) => {
       eventSourceRef.current?.close();
-      const source = new EventSource(`${backendUrl}/api/sessions/${nextSessionId}/events`);
+      const source = new EventSource(`${backendUrl}/api/sessions/${nextSessionId}/events`, {
+        withCredentials: true,
+      });
       eventSourceRef.current = source;
 
       source.onmessage = (event) => {
@@ -413,7 +425,9 @@ export default function DashboardPage() {
     async (nextSessionId: string) => {
       setIsLoadingSession(true);
       try {
-        const response = await fetch(`${backendUrl}/api/sessions/${nextSessionId}`);
+        const response = await fetch(`${backendUrl}/api/sessions/${nextSessionId}`, {
+          credentials: "include",
+        });
         const data = (await response.json()) as SessionDetail & { detail?: string };
         if (!response.ok) {
           throw new Error(data.detail ?? "Could not load session.");
@@ -457,7 +471,10 @@ export default function DashboardPage() {
   const createSession = useCallback(async () => {
     setIsLoadingSession(true);
     try {
-      const response = await fetch(`${backendUrl}/api/sessions`, { method: "POST" });
+      const response = await fetch(`${backendUrl}/api/sessions`, {
+        credentials: "include",
+        method: "POST",
+      });
       const data = (await response.json()) as { session_id?: string; detail?: string };
 
       if (!response.ok || !data.session_id) {
@@ -478,6 +495,29 @@ export default function DashboardPage() {
 
     async function boot() {
       try {
+        if (new URLSearchParams(window.location.search).get("auth") === "signup") {
+          setAuthMode("signup");
+          setLoginUsername("");
+        }
+
+        const authResponse = await fetch(`${backendUrl}/api/auth/session`, {
+          credentials: "include",
+        });
+        const authData = (await authResponse.json().catch(() => null)) as {
+          authenticated?: boolean;
+          username?: string | null;
+        } | null;
+        if (cancelled) {
+          return;
+        }
+        setAuthChecked(true);
+        setIsAuthenticated(Boolean(authData?.authenticated));
+        setAuthUser(authData?.username ?? "");
+        if (!authData?.authenticated) {
+          setIsLoadingSession(false);
+          return;
+        }
+
         const existingSessions = await refreshSessions();
         if (cancelled) {
           return;
@@ -489,6 +529,7 @@ export default function DashboardPage() {
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        setAuthChecked(true);
         setStatus("error");
         setLogs([`backend connection failed: ${message}`]);
         setIsLoadingSession(false);
@@ -502,6 +543,67 @@ export default function DashboardPage() {
       eventSourceRef.current?.close();
     };
   }, [createSession, loadSession, refreshSessions]);
+
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLoginError("");
+    if (authMode === "signup" && loginPassword !== signupPasswordConfirm) {
+      setLoginError("Passwords do not match.");
+      return;
+    }
+    try {
+      const response = await fetch(`${backendUrl}/api/auth/${authMode}`, {
+        body: JSON.stringify({
+          password: loginPassword,
+          username: loginUsername,
+        }),
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      });
+      const data = (await response.json().catch(() => null)) as {
+        authenticated?: boolean;
+        detail?: string;
+        username?: string | null;
+      } | null;
+      if (!response.ok || !data?.authenticated) {
+        throw new Error(data?.detail ?? "Login failed.");
+      }
+
+      setIsAuthenticated(true);
+      setAuthUser(data.username ?? loginUsername);
+      setLoginPassword("");
+      setSignupPasswordConfirm("");
+      setIsLoadingSession(true);
+      const existingSessions = await refreshSessions();
+      if (existingSessions[0]) {
+        await loadSession(existingSessions[0].session_id);
+      } else {
+        await createSession();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setLoginError(message);
+    }
+  }
+
+  async function handleLogout() {
+    await fetch(`${backendUrl}/api/auth/logout`, {
+      credentials: "include",
+      method: "POST",
+    }).catch(() => undefined);
+    eventSourceRef.current?.close();
+    setIsAuthenticated(false);
+    setAuthUser("");
+    setMessages([]);
+    setLogs([]);
+    setTimelineEvents([]);
+    setArtifacts([]);
+    setSessionId("");
+    setStatus("idle");
+  }
 
   async function sendQuery(query: string) {
     const cleanQuery = query.trim();
@@ -525,6 +627,7 @@ export default function DashboardPage() {
 
     try {
       const response = await fetch(`${backendUrl}/api/sessions/${sessionId}/messages`, {
+        credentials: "include",
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -578,6 +681,105 @@ export default function DashboardPage() {
     link.download = activeArtifact.path.split("/").pop() ?? "artifact.txt";
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  if (!authChecked || !isAuthenticated) {
+    return (
+      <main className="grid h-dvh place-items-center overflow-hidden bg-[#f5f2eb] p-4 font-mono text-black">
+        <form
+          className="w-full max-w-sm border-2 border-black bg-white p-4"
+          onSubmit={handleLogin}
+        >
+          <div className="mb-4 border-b-2 border-black pb-3">
+            <div className="mb-2 flex items-center gap-2 text-xs font-black uppercase">
+              <span className="grid h-6 w-6 place-items-center border-2 border-black bg-yellow-300 text-[10px]">
+                L
+              </span>
+              LOCI Authentication
+            </div>
+            <p className="text-[10px] font-black uppercase leading-4">
+              {authMode === "login"
+                ? "Sign in to access local sessions, artifacts, and agent runs."
+                : "Create a local account for this LOCI backend."}
+            </p>
+          </div>
+
+          <div className="mb-4 grid grid-cols-2 border-2 border-black text-xs font-black uppercase">
+            <button
+              className={authMode === "login" ? "bg-yellow-300 px-2 py-2" : "bg-white px-2 py-2"}
+              onClick={() => {
+                setAuthMode("login");
+                setLoginError("");
+                setLoginUsername("admin");
+              }}
+              type="button"
+            >
+              Sign In
+            </button>
+            <button
+              className={
+                authMode === "signup"
+                  ? "border-l-2 border-black bg-yellow-300 px-2 py-2"
+                  : "border-l-2 border-black bg-white px-2 py-2"
+              }
+              onClick={() => {
+                setAuthMode("signup");
+                setLoginError("");
+                setLoginUsername("");
+              }}
+              type="button"
+            >
+              Sign Up
+            </button>
+          </div>
+
+          <label className="mb-3 block text-[10px] font-black uppercase">
+            Username
+            <input
+              className="mt-1 w-full border-2 border-black bg-[#f5f2eb] px-3 py-2 text-xs font-black uppercase outline-none"
+              onChange={(event) => setLoginUsername(event.target.value)}
+              placeholder={authMode === "signup" ? "choose username" : "username"}
+              value={loginUsername}
+            />
+          </label>
+
+          <label className="mb-4 block text-[10px] font-black uppercase">
+            Password
+            <input
+              className="mt-1 w-full border-2 border-black bg-[#f5f2eb] px-3 py-2 text-xs font-black outline-none"
+              onChange={(event) => setLoginPassword(event.target.value)}
+              type="password"
+              value={loginPassword}
+            />
+          </label>
+
+          {authMode === "signup" ? (
+            <label className="mb-4 block text-[10px] font-black uppercase">
+              Confirm Password
+              <input
+                className="mt-1 w-full border-2 border-black bg-[#f5f2eb] px-3 py-2 text-xs font-black outline-none"
+                onChange={(event) => setSignupPasswordConfirm(event.target.value)}
+                type="password"
+                value={signupPasswordConfirm}
+              />
+            </label>
+          ) : null}
+
+          {loginError ? (
+            <p className="mb-3 border-2 border-black bg-black p-2 text-[10px] font-black uppercase leading-4 text-yellow-300">
+              {loginError}
+            </p>
+          ) : null}
+
+          <button
+            className="w-full border-2 border-black bg-yellow-300 px-3 py-3 text-xs font-black uppercase"
+            type="submit"
+          >
+            {authMode === "login" ? "Sign In" : "Create Account"}
+          </button>
+        </form>
+      </main>
+    );
   }
 
   return (
@@ -667,6 +869,14 @@ export default function DashboardPage() {
           <div className="flex items-center gap-3">
             <span>{sessionId || "NO SESSION"}</span>
             <span className="border-2 border-black bg-white px-2 py-1">{model}</span>
+            <span className="border-2 border-black bg-white px-2 py-1">{authUser}</span>
+            <button
+              className="border-2 border-black bg-yellow-300 px-2 py-1"
+              onClick={() => void handleLogout()}
+              type="button"
+            >
+              Logout
+            </button>
           </div>
         </header>
 

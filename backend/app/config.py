@@ -7,6 +7,11 @@ from pydantic import BaseModel
 
 class Settings(BaseModel):
     app_name: str = "Loci"
+    auth_username: str = os.getenv("LOCI_AUTH_USERNAME", "admin")
+    auth_password: str = os.getenv("LOCI_AUTH_PASSWORD", "loci-local")
+    auth_secret: str = os.getenv("LOCI_AUTH_SECRET", "change-this-local-secret")
+    auth_cookie_name: str = "loci_auth"
+    auth_session_seconds: int = int(os.getenv("LOCI_AUTH_SESSION_SECONDS", "86400"))
     ollama_url: str = "http://localhost:11434"
     model: str = os.getenv("LOCI_MODEL", "gemma4:e4b")
     fast_model: str | None = os.getenv("LOCI_FAST_MODEL") or None
@@ -42,6 +47,10 @@ class Settings(BaseModel):
     @property
     def sessions_root(self) -> Path:
         return self.backend_root / "sessions"
+
+    @property
+    def auth_users_path(self) -> Path:
+        return self.backend_root / "auth_users.json"
 
     @property
     def planning_model(self) -> str:
