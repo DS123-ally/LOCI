@@ -1,18 +1,30 @@
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, Header
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response as FastAPIResponse, StreamingResponse
 
 from .agent.loop import AgentLoop
+from .auth import (
+    AuthUser,
+    authenticate_credentials,
+    clear_auth_cookie,
+    create_user,
+    current_user_or_none,
+    get_current_user,
+    issue_auth_cookie,
+)
 from .config import get_settings
 from .events import EventStore
 from .models import (
+    AuthSessionResponse,
     CreateSessionResponse,
     FilesResponse,
+    LoginRequest,
     MessageRequest,
     MessageResponse,
     SessionDetail,
+    SignupRequest,
     SessionsResponse,
 )
 from .ollama_client import OllamaClient
@@ -47,20 +59,54 @@ def health() -> dict[str, str]:
     return {"status": "ok", "app": settings.app_name}
 
 
+@app.post("/api/auth/login", response_model=AuthSessionResponse)
+def login(request: LoginRequest, response: Response) -> AuthSessionResponse:
+    if not authenticate_credentials(request.username, request.password, settings):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password.",
+        )
+    issue_auth_cookie(response, request.username, settings)
+    return AuthSessionResponse(authenticated=True, username=request.username)
+
+
+@app.post("/api/auth/signup", response_model=AuthSessionResponse)
+def signup(request: SignupRequest, response: Response) -> AuthSessionResponse:
+    create_user(request.username, request.password, settings)
+    issue_auth_cookie(response, request.username, settings)
+    return AuthSessionResponse(authenticated=True, username=request.username)
+
+
+@app.post("/api/auth/logout", response_model=AuthSessionResponse)
+def logout(response: Response) -> AuthSessionResponse:
+    clear_auth_cookie(response, settings)
+    return AuthSessionResponse(authenticated=False)
+
+
+@app.get("/api/auth/session", response_model=AuthSessionResponse)
+def auth_session(user: AuthUser | None = Depends(current_user_or_none)) -> AuthSessionResponse:
+    if user is None:
+        return AuthSessionResponse(authenticated=False)
+    return AuthSessionResponse(authenticated=True, username=user.username)
+
+
 @app.post("/api/sessions", response_model=CreateSessionResponse)
-def create_session() -> CreateSessionResponse:
+def create_session(_: AuthUser = Depends(get_current_user)) -> CreateSessionResponse:
     session_id = session_manager.create()
     seed_session_events(session_manager, session_id)
     return CreateSessionResponse(session_id=session_id, status="created")
 
 
 @app.get("/api/sessions", response_model=SessionsResponse)
-def list_sessions() -> SessionsResponse:
+def list_sessions(_: AuthUser = Depends(get_current_user)) -> SessionsResponse:
     return SessionsResponse(sessions=session_manager.list_sessions())
 
 
 @app.get("/api/sessions/{session_id}", response_model=SessionDetail)
-def get_session(session_id: str) -> SessionDetail:
+def get_session(
+    session_id: str,
+    _: AuthUser = Depends(get_current_user),
+) -> SessionDetail:
     return session_manager.get_session_detail(session_id)
 
 
@@ -69,6 +115,7 @@ async def send_message(
     session_id: str,
     request: MessageRequest,
     background_tasks: BackgroundTasks,
+    _: AuthUser = Depends(get_current_user),
 ) -> MessageResponse:
     session_manager.add_message(session_id, "user", request.message.strip())
     background_tasks.add_task(run_agent, session_id, request.message.strip())
@@ -79,6 +126,7 @@ async def send_message(
 async def stream_events(
     session_id: str,
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    _: AuthUser = Depends(get_current_user),
 ) -> StreamingResponse:
     session_manager.ensure(session_id)
     event_store = EventStore(session_manager.events_path(session_id))
@@ -87,22 +135,33 @@ async def stream_events(
 
 
 @app.get("/api/sessions/{session_id}/files", response_model=FilesResponse)
-def list_files(session_id: str) -> FilesResponse:
+def list_files(
+    session_id: str,
+    _: AuthUser = Depends(get_current_user),
+) -> FilesResponse:
     return FilesResponse(files=session_manager.list_files(session_id))
 
 
 @app.get("/api/sessions/{session_id}/files/{file_path:path}")
-def read_file(session_id: str, file_path: str) -> PlainTextResponse:
+def read_file(
+    session_id: str,
+    file_path: str,
+    _: AuthUser = Depends(get_current_user),
+) -> PlainTextResponse:
     return PlainTextResponse(session_manager.read_file(session_id, file_path))
 
 
 @app.get("/api/sessions/{session_id}/preview/{file_path:path}", response_model=None)
-def preview_file(session_id: str, file_path: str) -> Response:
+def preview_file(
+    session_id: str,
+    file_path: str,
+    _: AuthUser = Depends(get_current_user),
+) -> FastAPIResponse:
     content = session_manager.read_file(session_id, file_path)
     if file_path.lower().endswith((".html", ".htm")):
         return HTMLResponse(content)
     suffix = Path(file_path).suffix.lower()
-    return Response(
+    return FastAPIResponse(
         content=content,
         media_type=PREVIEW_MEDIA_TYPES.get(suffix, "text/plain"),
     )

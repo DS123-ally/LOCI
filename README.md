@@ -86,6 +86,28 @@ npm.cmd run dev
 Open http://localhost:3000/dashboard. The backend health endpoint is available
 at http://localhost:8000/health.
 
+## Authentication
+
+The dashboard is protected by a local signed-cookie login.
+
+Default development credentials:
+
+```text
+username: admin
+password: loci-local
+```
+
+Set your own credentials before starting the backend:
+
+```powershell
+$env:LOCI_AUTH_USERNAME="dinesh"
+$env:LOCI_AUTH_PASSWORD="choose-a-local-password"
+$env:LOCI_AUTH_SECRET="use-a-long-random-local-secret"
+```
+
+You can also create local users from the dashboard sign-up tab. Signed-up users
+are stored in `backend/auth_users.json` with hashed passwords.
+
 ## Demo prompts
 
 Start with:

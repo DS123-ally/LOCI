@@ -14,6 +14,10 @@ uvicorn app.main:app --reload --port 8000
 
 The service exposes:
 
+- `POST /api/auth/login`
+- `POST /api/auth/signup`
+- `POST /api/auth/logout`
+- `GET /api/auth/session`
 - `POST /api/sessions`
 - `POST /api/sessions/{session_id}/messages`
 - `GET /api/sessions/{session_id}/events`
@@ -27,6 +31,11 @@ The first agent phase uses:
 - `langchain-core` for prompt assembly
 - `langgraph` for the agent state graph
 - direct local HTTP calls to Ollama at `http://localhost:11434`
+
+Session and artifact endpoints require a signed auth cookie. Configure
+`LOCI_AUTH_USERNAME`, `LOCI_AUTH_PASSWORD`, and `LOCI_AUTH_SECRET` before
+starting the backend for anything beyond local development. Dashboard signups
+are saved in `backend/auth_users.json` with hashed passwords.
 
 The graph now runs:
 
