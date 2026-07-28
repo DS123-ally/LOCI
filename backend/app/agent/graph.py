@@ -1,3 +1,4 @@
+import traceback
 from typing import NotRequired, TypedDict
 
 from langgraph.graph import END, StateGraph
@@ -5,8 +6,10 @@ from langgraph.graph import END, StateGraph
 from ..events import EventStore
 from ..models import AgentEvent
 from ..ollama_client import (
+    ChatMessage,
     OllamaClient,
     OllamaError,
+    OllamaChatResult,
     OllamaModelMissing,
     OllamaUnavailable,
 )
@@ -84,11 +87,13 @@ class LociAgentGraph:
         self._emit_log("requesting local execution plan from Ollama", phase="planning")
 
         try:
-            result = await self.ollama_client.chat(
+            result = await self._chat_with_fallback(
                 build_planner_messages(state["user_message"]),
+                phase="planning",
+                model=self.ollama_client.settings.planning_model,
                 temperature=0.3,
                 top_p=0.9,
-                num_predict=768,
+                num_predict=self.ollama_client.settings.planner_num_predict,
             )
         except OllamaUnavailable as exc:
             return {**state, "error": str(exc)}
@@ -116,11 +121,13 @@ class LociAgentGraph:
         self._emit_log("requesting complete file output from Ollama", phase="generating")
 
         try:
-            result = await self.ollama_client.chat(
+            result = await self._chat_with_fallback(
                 build_generator_messages(state["user_message"], state["plan"]),
+                phase="generating",
+                model=self.ollama_client.settings.generation_model,
                 temperature=0.3,
                 top_p=0.9,
-                num_predict=4096,
+                num_predict=self.ollama_client.settings.generator_num_predict,
             )
             generated_files = extract_file_blocks(result.content)
             summaries = write_generated_files(
@@ -172,7 +179,9 @@ class LociAgentGraph:
                 command_runner=self.command_runner,
             )
         except Exception as exc:
-            return {**state, "error": f"Test phase failed: {exc}"}
+            summary = "Test phase failed:\n" + self._format_exception(exc)
+            self._emit_log(summary, phase="testing", passed=False)
+            return {**state, "test_passed": False, "test_output": summary}
 
         self._emit_log(result.summary, phase="testing", passed=result.passed)
         return {**state, "test_passed": result.passed, "test_output": result.summary}
@@ -180,27 +189,92 @@ class LociAgentGraph:
     async def _fixing_node(self, state: AgentState) -> AgentState:
         from .file_writer import (
             FileExtractionError,
+            GeneratedFile,
             extract_file_blocks,
             synthesize_missing_linked_assets,
             write_generated_files,
         )
+        from .deterministic_repair import repair_known_python_bugs
         from .prompts import build_repair_messages
 
         attempts = state.get("repair_attempts", 0) + 1
         self._emit_status("fixing")
         self._emit_log(f"repair attempt {attempts} of 3", phase="fixing", attempt=attempts)
+        deterministic_files: list[GeneratedFile] = []
+        deterministic_changes: list[str] = []
+        for path in state.get("generated_files", []):
+            try:
+                content = self.session_manager.read_file(state["session_id"], path)
+            except Exception:
+                continue
+            repair = repair_known_python_bugs(path, content, state.get("test_output", ""))
+            if repair is None:
+                continue
+            deterministic_files.append(
+                GeneratedFile(path=repair.path, content=repair.content),
+            )
+            deterministic_changes.extend(repair.changes)
+
+        if deterministic_files:
+            try:
+                summaries = write_generated_files(
+                    session_manager=self.session_manager,
+                    session_id=state["session_id"],
+                    generated_files=deterministic_files,
+                )
+            except FileExtractionError as exc:
+                return {
+                    **state,
+                    "repair_attempts": attempts,
+                    "test_output": f"{state.get('test_output', '')}\n\nRepair failed: {exc}",
+                }
+
+            self._emit_log(
+                "applied deterministic repair: " + "; ".join(deterministic_changes),
+                phase="fixing",
+                attempt=attempts,
+            )
+            for repaired_file, summary in zip(deterministic_files, summaries, strict=True):
+                self._emit_log(
+                    f"updated {summary.path} ({summary.size} bytes)",
+                    phase="fixing",
+                    attempt=attempts,
+                )
+                self.event_store.append(
+                    AgentEvent(
+                        type="code_output",
+                        path=summary.path,
+                        content=repaired_file.content,
+                    ),
+                )
+
+            generated_files = sorted(
+                set(state.get("generated_files", [])) | {summary.path for summary in summaries},
+            )
+            return {
+                **state,
+                "repair_attempts": attempts,
+                "generated_files": generated_files,
+            }
+
+        current_files = self._format_workspace_files(state["session_id"], state)
 
         try:
-            result = await self.ollama_client.chat(
+            result = await self._chat_with_fallback(
                 build_repair_messages(
                     state["user_message"],
                     state.get("plan", ""),
-                    state.get("generated_output", ""),
+                    self._join_repair_context(
+                        state.get("generated_output", ""),
+                        current_files,
+                    ),
                     state.get("test_output", ""),
                 ),
+                phase="fixing",
+                model=self.ollama_client.settings.fixing_model,
                 temperature=0.1,
                 top_p=0.9,
-                num_predict=4096,
+                num_predict=self.ollama_client.settings.repair_num_predict,
             )
             repaired_files = extract_file_blocks(result.content)
             summaries = write_generated_files(
@@ -384,3 +458,61 @@ class LociAgentGraph:
 
     def _emit_agent_message(self, message: str) -> None:
         self.event_store.append(AgentEvent(type="agent_message", message=message))
+
+    def _format_exception(self, exc: Exception) -> str:
+        exception_lines = traceback.format_exception_only(type(exc), exc)
+        details = "".join(exception_lines).strip()
+        if not details:
+            details = type(exc).__name__
+        return details
+
+    def _format_workspace_files(self, session_id: str, state: AgentState) -> str:
+        file_blocks: list[str] = []
+        for path in state.get("generated_files", []):
+            try:
+                content = self.session_manager.read_file(session_id, path)
+            except Exception as exc:
+                content = f"<could not read file: {self._format_exception(exc)}>"
+            file_blocks.append(f'<file path="{path}">\n{content}\n</file>')
+
+        if not file_blocks:
+            return ""
+        return "Current workspace files:\n" + "\n\n".join(file_blocks)
+
+    def _join_repair_context(self, generated_output: str, current_files: str) -> str:
+        parts = [part for part in (generated_output, current_files) if part.strip()]
+        return "\n\n".join(parts)
+
+    async def _chat_with_fallback(
+        self,
+        messages: list[ChatMessage],
+        *,
+        phase: str,
+        model: str,
+        temperature: float,
+        top_p: float,
+        num_predict: int,
+    ) -> OllamaChatResult:
+        try:
+            return await self.ollama_client.chat(
+                messages,
+                model=model,
+                temperature=temperature,
+                top_p=top_p,
+                num_predict=num_predict,
+            )
+        except OllamaModelMissing:
+            fallback_model = self.ollama_client.settings.model
+            if model == fallback_model:
+                raise
+            self._emit_log(
+                f"model {model} is not available; falling back to {fallback_model}",
+                phase=phase,
+            )
+            return await self.ollama_client.chat(
+                messages,
+                model=fallback_model,
+                temperature=temperature,
+                top_p=top_p,
+                num_predict=num_predict,
+            )

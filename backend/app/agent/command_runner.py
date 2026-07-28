@@ -1,7 +1,8 @@
 import asyncio
+import os
 import shlex
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .workspace import ensure_inside_workspace
 from ..config import Settings
@@ -46,7 +47,7 @@ class CommandRunner:
 
         try:
             process = await asyncio.create_subprocess_exec(
-                *args,
+                *[arg.strip("\"'") for arg in args],
                 cwd=workspace,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -96,14 +97,15 @@ class CommandRunner:
             raise CommandBlocked("Command is blocked by safety policy.")
 
         try:
-            args = shlex.split(clean_command)
+            args = shlex.split(clean_command, posix=os.name != "nt")
         except ValueError as exc:
             raise CommandBlocked(f"Could not parse command: {exc}") from exc
 
+        args = [arg.strip("\"'") for arg in args]
         if not args:
             raise CommandBlocked("Empty command is not allowed.")
 
-        executable = Path(args[0]).name.lower()
+        executable = _executable_name(args[0])
         if executable.endswith(".exe"):
             executable = executable[:-4]
         if executable not in self.settings.allowed_commands:
@@ -115,3 +117,9 @@ class CommandRunner:
     def _decode(self, output: bytes) -> str:
         text = output.decode("utf-8", errors="replace")
         return text[: self.settings.max_command_output_chars]
+
+
+def _executable_name(value: str) -> str:
+    cleaned = value.strip("\"'").lower()
+    windows_name = PureWindowsPath(cleaned).name
+    return Path(windows_name).name

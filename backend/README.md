@@ -45,4 +45,12 @@ Install/pull the local model before running real tasks:
 ollama pull gemma4:e4b
 ```
 
+For faster planning and bug repair, pull a smaller coding model and set
+`LOCI_FAST_MODEL` before starting the backend:
+
+```bash
+ollama pull qwen2.5-coder:1.5b
+set LOCI_FAST_MODEL=qwen2.5-coder:1.5b
+```
+
 Session workspaces are stored in `backend/sessions/` and are ignored by git.

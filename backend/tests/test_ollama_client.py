@@ -36,7 +36,7 @@ def test_ollama_invalid_json_is_clear(
         asyncio.run(OllamaClient(settings).chat([{"role": "user", "content": "Hi"}]))
 
 
-def test_ollama_request_uses_e4b_performance_settings(
+def test_ollama_request_uses_default_model_performance_settings(
     monkeypatch: pytest.MonkeyPatch,
     settings: Settings,
 ) -> None:
@@ -67,3 +67,13 @@ def test_ollama_request_uses_e4b_performance_settings(
         "num_ctx": 4096,
         "num_predict": 768,
     }
+
+
+def test_settings_can_route_fast_model_to_planning_and_repair(
+    settings: Settings,
+) -> None:
+    tuned_settings = settings.model_copy(update={"fast_model": "qwen2.5-coder:1.5b"})
+
+    assert tuned_settings.planning_model == "qwen2.5-coder:1.5b"
+    assert tuned_settings.generation_model == "gemma4:e4b"
+    assert tuned_settings.fixing_model == "qwen2.5-coder:1.5b"
