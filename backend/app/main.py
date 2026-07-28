@@ -12,6 +12,8 @@ from .models import (
     FilesResponse,
     MessageRequest,
     MessageResponse,
+    SessionDetail,
+    SessionsResponse,
 )
 from .ollama_client import OllamaClient
 from .sessions import SessionManager, seed_session_events
@@ -50,6 +52,16 @@ def create_session() -> CreateSessionResponse:
     session_id = session_manager.create()
     seed_session_events(session_manager, session_id)
     return CreateSessionResponse(session_id=session_id, status="created")
+
+
+@app.get("/api/sessions", response_model=SessionsResponse)
+def list_sessions() -> SessionsResponse:
+    return SessionsResponse(sessions=session_manager.list_sessions())
+
+
+@app.get("/api/sessions/{session_id}", response_model=SessionDetail)
+def get_session(session_id: str) -> SessionDetail:
+    return session_manager.get_session_detail(session_id)
 
 
 @app.post("/api/sessions/{session_id}/messages", response_model=MessageResponse)

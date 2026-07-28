@@ -1,11 +1,22 @@
 import json
 import secrets
 from pathlib import Path
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
 from .config import Settings
-from .models import AgentEvent, ArtifactSummary, FileSummary
+from .events import EventStore
+from .models import (
+    AgentEvent,
+    ArtifactDetail,
+    ArtifactSummary,
+    EventSummary,
+    FileSummary,
+    MessageSummary,
+    SessionDetail,
+    SessionSummary,
+)
 
 
 class SessionManager:
@@ -28,6 +39,45 @@ class SessionManager:
         if not session_dir.exists() or not self.workspace_dir(session_id).exists():
             raise HTTPException(status_code=404, detail="Session not found.")
         return session_dir
+
+    def list_sessions(self) -> list[SessionSummary]:
+        if not self.settings.sessions_root.exists():
+            return []
+
+        sessions = [
+            self._session_summary(path.name)
+            for path in self.settings.sessions_root.iterdir()
+            if path.is_dir() and self._valid_session_id(path.name)
+        ]
+        return sorted(sessions, key=lambda item: item.updated_at, reverse=True)
+
+    def get_session_detail(self, session_id: str) -> SessionDetail:
+        summary = self._session_summary(session_id)
+        session_dir = self.ensure(session_id)
+        messages = [
+            MessageSummary(**message)
+            for message in self._read_json(session_dir / "messages.json", [])
+            if isinstance(message, dict)
+        ]
+        events, latest_event_offset = EventStore(self.events_path(session_id)).read_from(0)
+        artifacts = [
+            ArtifactDetail(
+                path=artifact.path,
+                size=artifact.size,
+                content=self.read_file(session_id, artifact.path),
+            )
+            for artifact in self._read_artifacts(session_id)
+        ]
+        return SessionDetail(
+            **summary.model_dump(),
+            messages=messages,
+            artifacts=artifacts,
+            events=[
+                EventSummary(offset=stored_event.offset, event=stored_event.event)
+                for stored_event in events
+            ],
+            latest_event_offset=latest_event_offset,
+        )
 
     def session_dir(self, session_id: str) -> Path:
         if not self._valid_session_id(session_id):
@@ -126,21 +176,86 @@ class SessionManager:
     def _write_json(self, path: Path, value: object) -> None:
         path.write_text(json.dumps(value, indent=2), encoding="utf-8")
 
+    def _read_json(self, path: Path, fallback: object) -> object:
+        if not path.is_file():
+            return fallback
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return fallback
+
     def _workspace_size(self, workspace: Path) -> int:
         return sum(path.stat().st_size for path in workspace.rglob("*") if path.is_file())
 
     def _record_artifact(self, session_id: str, summary: FileSummary) -> None:
         artifacts_path = self.session_dir(session_id) / "artifacts.json"
-        artifacts = json.loads(artifacts_path.read_text(encoding="utf-8"))
+        artifacts = self._read_json(artifacts_path, [])
+        if not isinstance(artifacts, list):
+            artifacts = []
         artifact = ArtifactSummary(path=summary.path, size=summary.size).model_dump()
         artifacts = [item for item in artifacts if item.get("path") != summary.path]
         artifacts.append(artifact)
         self._write_json(artifacts_path, sorted(artifacts, key=lambda item: item["path"]))
 
+    def _read_artifacts(self, session_id: str) -> list[ArtifactSummary]:
+        artifacts = self._read_json(self.session_dir(session_id) / "artifacts.json", [])
+        if not isinstance(artifacts, list):
+            return []
+        return [
+            ArtifactSummary(**artifact)
+            for artifact in artifacts
+            if isinstance(artifact, dict)
+        ]
+
+    def _session_summary(self, session_id: str) -> SessionSummary:
+        session_dir = self.ensure(session_id)
+        messages = self._read_json(session_dir / "messages.json", [])
+        artifacts = self._read_artifacts(session_id)
+        events, _ = EventStore(self.events_path(session_id)).read_from(0)
+        latest_message = None
+        if isinstance(messages, list):
+            latest_message = next(
+                (
+                    message.get("content")
+                    for message in reversed(messages)
+                    if isinstance(message, dict) and message.get("content")
+                ),
+                None,
+            )
+
+        status = "idle"
+        for stored_event in events:
+            if stored_event.event.type == "status" and stored_event.event.value:
+                status = stored_event.event.value
+
+        return SessionSummary(
+            session_id=session_id,
+            created_at=self._format_timestamp(session_dir.stat().st_ctime),
+            updated_at=self._format_timestamp(self._session_updated_at(session_id)),
+            message_count=len(messages) if isinstance(messages, list) else 0,
+            artifact_count=len(artifacts),
+            latest_message=latest_message,
+            status=status,
+        )
+
+    def _format_timestamp(self, value: float) -> str:
+        return datetime.fromtimestamp(value, timezone.utc).isoformat()
+
+    def _session_updated_at(self, session_id: str) -> float:
+        session_dir = self.session_dir(session_id)
+        candidates = [
+            session_dir,
+            session_dir / "messages.json",
+            session_dir / "artifacts.json",
+            session_dir / "events.jsonl",
+        ]
+        workspace = self.workspace_dir(session_id)
+        if workspace.exists():
+            candidates.extend(path for path in workspace.rglob("*") if path.is_file())
+        return max(path.stat().st_mtime for path in candidates if path.exists())
+
 
 def seed_session_events(session_manager: SessionManager, session_id: str) -> None:
-    from .events import EventStore
-
     EventStore(session_manager.events_path(session_id)).append(
         AgentEvent(type="status", value="idle"),
     )

@@ -1,4 +1,5 @@
 from typing import Literal
+from datetime import datetime, timezone
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +39,12 @@ class AgentEvent(BaseModel):
     message: str | None = None
     path: str | None = None
     content: str | None = None
+    timestamp: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat(),
+    )
+    phase: str | None = None
+    attempt: int | None = None
+    passed: bool | None = None
 
 
 class FileSummary(BaseModel):
@@ -48,6 +55,41 @@ class FileSummary(BaseModel):
 class ArtifactSummary(BaseModel):
     path: str
     size: int
+
+
+class MessageSummary(BaseModel):
+    role: Literal["user", "agent"]
+    content: str
+
+
+class ArtifactDetail(ArtifactSummary):
+    content: str
+
+
+class EventSummary(BaseModel):
+    offset: int
+    event: AgentEvent
+
+
+class SessionSummary(BaseModel):
+    session_id: str
+    created_at: str
+    updated_at: str
+    message_count: int
+    artifact_count: int
+    latest_message: str | None = None
+    status: AgentStatus = "idle"
+
+
+class SessionDetail(SessionSummary):
+    messages: list[MessageSummary]
+    artifacts: list[ArtifactDetail]
+    events: list[EventSummary]
+    latest_event_offset: int
+
+
+class SessionsResponse(BaseModel):
+    sessions: list[SessionSummary]
 
 
 class FilesResponse(BaseModel):
