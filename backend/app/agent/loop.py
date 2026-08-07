@@ -33,17 +33,24 @@ class AgentLoop:
         if intent == "chat":
             self.event_store.append(AgentEvent(type="status", value="planning"))
             self.event_store.append(
-                AgentEvent(type="log", message="routing request to local chat"),
+                AgentEvent(
+                    type="log",
+                    message=(
+                        "routing request to chat model: "
+                        f"{self.ollama_client.settings.conversation_model}"
+                    ),
+                ),
             )
             try:
                 result = await self.ollama_client.chat(
                     build_conversation_messages(user_message),
+                    model=self.ollama_client.settings.conversation_model,
                     temperature=0.4,
                     top_p=0.9,
                     num_predict=1024,
                 )
             except OllamaModelMissing as exc:
-                message = f"{exc}. Run: ollama pull {self.ollama_client.settings.model}"
+                message = f"{exc}. {self.ollama_client.settings.model_missing_hint}"
                 self._emit_error(message)
                 return
             except OllamaError as exc:

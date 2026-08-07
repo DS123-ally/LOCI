@@ -1,6 +1,8 @@
 backend/sessions/*
 !backend/sessions/.gitkeep
 backend/auth_users.json
+backend/.env
+.env
 backend/.venv/
 __pycache__/
 .pytest_cache/

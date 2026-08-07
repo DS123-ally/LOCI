@@ -35,6 +35,28 @@ $env:LOCI_GENERATOR_MODEL="gemma4:e4b"
 $env:LOCI_REPAIR_MODEL="qwen2.5-coder:1.5b"
 ```
 
+To use Mistral AI instead of Ollama, set the provider, model, and API key before
+starting the backend:
+
+```powershell
+$env:LOCI_LLM_PROVIDER="mistral"
+$env:LOCI_MODEL="mistral-large-latest"
+$env:MISTRAL_API_KEY="your-mistral-api-key"
+```
+
+For automatic two-model routing, set a general chat model and a coding model:
+
+```powershell
+$env:LOCI_CHAT_MODEL="mistral-large-latest"
+$env:LOCI_CODE_MODEL="codestral-latest"
+```
+
+Loci routes explanatory questions and normal conversation to `LOCI_CHAT_MODEL`.
+Build, generate, debug, fix, and refactor tasks route to `LOCI_CODE_MODEL`.
+You can still tune each task phase separately with `LOCI_PLANNER_MODEL`,
+`LOCI_GENERATOR_MODEL`, and `LOCI_REPAIR_MODEL`; those phase-specific settings
+override `LOCI_CODE_MODEL`.
+
 Loci is tuned to keep Ollama models loaded for 30 minutes, use a 4096-token
 context, and allow up to 10 minutes for longer code generation. On GPUs with
 less VRAM than the selected model size, the first response can take several
