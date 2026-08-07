@@ -62,4 +62,24 @@ ollama pull qwen2.5-coder:1.5b
 set LOCI_FAST_MODEL=qwen2.5-coder:1.5b
 ```
 
+To route model calls to Mistral AI instead of Ollama, set these variables before
+starting the backend:
+
+```powershell
+$env:LOCI_LLM_PROVIDER="mistral"
+$env:LOCI_MODEL="mistral-large-latest"
+$env:MISTRAL_API_KEY="your-mistral-api-key"
+```
+
+For automatic two-model routing, add:
+
+```powershell
+$env:LOCI_CHAT_MODEL="mistral-large-latest"
+$env:LOCI_CODE_MODEL="codestral-latest"
+```
+
+Chat and explanation requests use `LOCI_CHAT_MODEL`. Coding tasks use
+`LOCI_CODE_MODEL` unless `LOCI_PLANNER_MODEL`, `LOCI_GENERATOR_MODEL`, or
+`LOCI_REPAIR_MODEL` is set for that specific phase.
+
 Session workspaces are stored in `backend/sessions/` and are ignored by git.

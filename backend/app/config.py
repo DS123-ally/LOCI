@@ -5,6 +5,25 @@ from pathlib import Path
 from pydantic import BaseModel
 
 
+def _load_dotenv() -> None:
+    backend_root = Path(__file__).resolve().parents[1]
+    for env_path in (backend_root / ".env", backend_root.parent / ".env"):
+        if not env_path.exists():
+            continue
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+
+
+_load_dotenv()
+
+
 class Settings(BaseModel):
     app_name: str = "Loci"
     auth_username: str = os.getenv("LOCI_AUTH_USERNAME", "admin")
@@ -13,7 +32,12 @@ class Settings(BaseModel):
     auth_cookie_name: str = "loci_auth"
     auth_session_seconds: int = int(os.getenv("LOCI_AUTH_SESSION_SECONDS", "86400"))
     ollama_url: str = "http://localhost:11434"
+    llm_provider: str = os.getenv("LOCI_LLM_PROVIDER", "ollama").lower()
     model: str = os.getenv("LOCI_MODEL", "gemma4:e4b")
+    chat_model: str | None = os.getenv("LOCI_CHAT_MODEL") or None
+    code_model: str | None = os.getenv("LOCI_CODE_MODEL") or None
+    mistral_api_key: str | None = os.getenv("MISTRAL_API_KEY") or None
+    mistral_url: str = os.getenv("LOCI_MISTRAL_URL", "https://api.mistral.ai/v1")
     fast_model: str | None = os.getenv("LOCI_FAST_MODEL") or None
     planner_model: str | None = os.getenv("LOCI_PLANNER_MODEL") or None
     generator_model: str | None = os.getenv("LOCI_GENERATOR_MODEL") or None
@@ -54,15 +78,29 @@ class Settings(BaseModel):
 
     @property
     def planning_model(self) -> str:
-        return self.planner_model or self.fast_model or self.model
+        return self.planner_model or self.fast_model or self.code_model or self.model
 
     @property
     def generation_model(self) -> str:
-        return self.generator_model or self.model
+        return self.generator_model or self.code_model or self.model
 
     @property
     def fixing_model(self) -> str:
-        return self.repair_model or self.fast_model or self.model
+        return self.repair_model or self.fast_model or self.code_model or self.model
+
+    @property
+    def conversation_model(self) -> str:
+        return self.chat_model or self.model
+
+    @property
+    def llm_provider_name(self) -> str:
+        return "Mistral" if self.llm_provider == "mistral" else "Ollama"
+
+    @property
+    def model_missing_hint(self) -> str:
+        if self.llm_provider == "mistral":
+            return f"Check LOCI_MODEL and your MISTRAL_API_KEY for {self.model}"
+        return f"Run: ollama pull {self.model}"
 
 
 @lru_cache

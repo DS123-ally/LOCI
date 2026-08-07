@@ -119,6 +119,8 @@ def classify_intent(message: str) -> IntentKind:
         return "chat"
     if first_word in TASK_VERBS:
         return "task"
+    if words & TASK_VERBS:
+        return "task"
     if words & ARTIFACT_TERMS:
         return "task"
     return "chat"

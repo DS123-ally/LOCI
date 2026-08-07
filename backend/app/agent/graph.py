@@ -84,7 +84,10 @@ class LociAgentGraph:
 
     async def _planning_node(self, state: AgentState) -> AgentState:
         self._emit_status("planning")
-        self._emit_log("requesting local execution plan from Ollama", phase="planning")
+        self._emit_log(
+            f"requesting execution plan from {self.ollama_client.settings.llm_provider_name}",
+            phase="planning",
+        )
 
         try:
             result = await self._chat_with_fallback(
@@ -100,7 +103,7 @@ class LociAgentGraph:
         except OllamaModelMissing as exc:
             return {
                 **state,
-                "error": f"{exc}. Run: ollama pull {self.ollama_client.settings.model}",
+                "error": f"{exc}. {self.ollama_client.settings.model_missing_hint}",
             }
         except OllamaError as exc:
             return {**state, "error": str(exc)}
@@ -118,7 +121,10 @@ class LociAgentGraph:
         from .prompts import build_generator_messages
 
         self._emit_status("generating")
-        self._emit_log("requesting complete file output from Ollama", phase="generating")
+        self._emit_log(
+            f"requesting complete file output from {self.ollama_client.settings.llm_provider_name}",
+            phase="generating",
+        )
 
         try:
             result = await self._chat_with_fallback(
@@ -138,7 +144,7 @@ class LociAgentGraph:
         except OllamaModelMissing as exc:
             return {
                 **state,
-                "error": f"{exc}. Run: ollama pull {self.ollama_client.settings.model}",
+                "error": f"{exc}. {self.ollama_client.settings.model_missing_hint}",
             }
         except (OllamaUnavailable, OllamaError) as exc:
             return {**state, "error": str(exc)}
@@ -286,7 +292,7 @@ class LociAgentGraph:
             return {
                 **state,
                 "repair_attempts": attempts,
-                "error": f"{exc}. Run: ollama pull {self.ollama_client.settings.model}",
+                "error": f"{exc}. {self.ollama_client.settings.model_missing_hint}",
             }
         except (OllamaUnavailable, OllamaError) as exc:
             return {**state, "repair_attempts": attempts, "error": str(exc)}
