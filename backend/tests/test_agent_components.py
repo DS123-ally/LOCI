@@ -209,7 +209,7 @@ def test_repair_prompt_includes_current_workspace_files(
     session_manager.write_workspace_file(
         session_id,
         "score_calculator.py",
-        "if __name__ == '_main_':\n    print(1)\n",
+        "print('needs model repair')\n",
     )
     client = CapturingRepairClient(settings)
     graph = LociAgentGraph(
@@ -235,7 +235,7 @@ def test_repair_prompt_includes_current_workspace_files(
     prompt = client.messages[-1]["content"]
     assert "Current workspace files:" in prompt
     assert "score_calculator.py" in prompt
-    assert "__name__ == '_main_'" in prompt
+    assert "needs model repair" in prompt
 
 
 def test_deterministic_repair_fixes_known_python_score_bug() -> None:
