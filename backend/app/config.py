@@ -31,6 +31,16 @@ class Settings(BaseModel):
     auth_secret: str = os.getenv("LOCI_AUTH_SECRET", "change-this-local-secret")
     auth_cookie_name: str = "loci_auth"
     auth_session_seconds: int = int(os.getenv("LOCI_AUTH_SESSION_SECONDS", "86400"))
+    auth_cookie_samesite: str = os.getenv("LOCI_AUTH_COOKIE_SAMESITE", "lax").lower()
+    auth_cookie_secure: bool = os.getenv("LOCI_AUTH_COOKIE_SECURE", "false").lower() == "true"
+    allowed_origins: tuple[str, ...] = tuple(
+        origin.strip()
+        for origin in os.getenv(
+            "LOCI_ALLOWED_ORIGINS",
+            "http://localhost:3000,http://127.0.0.1:3000",
+        ).split(",")
+        if origin.strip()
+    )
     ollama_url: str = "http://localhost:11434"
     llm_provider: str = os.getenv("LOCI_LLM_PROVIDER", "ollama").lower()
     model: str = os.getenv("LOCI_MODEL", "gemma4:e4b")

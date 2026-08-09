@@ -67,12 +67,18 @@ def issue_auth_cookie(response: Response, username: str, settings: Settings) -> 
         httponly=True,
         max_age=settings.auth_session_seconds,
         path="/",
-        samesite="lax",
+        samesite=settings.auth_cookie_samesite,
+        secure=settings.auth_cookie_secure,
     )
 
 
 def clear_auth_cookie(response: Response, settings: Settings) -> None:
-    response.delete_cookie(settings.auth_cookie_name, path="/", samesite="lax")
+    response.delete_cookie(
+        settings.auth_cookie_name,
+        path="/",
+        samesite=settings.auth_cookie_samesite,
+        secure=settings.auth_cookie_secure,
+    )
 
 
 def get_current_user(
